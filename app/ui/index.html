@@ -65,7 +65,7 @@
           <button type="button" id="checkStop" disabled>Stop</button>
         </form>
         <label class="ck"><input type="checkbox" id="checkDeep"> Include subfolders</label>
-        <p class="muted small">Looks for checksum files (.sha256, .sha384, .sha512, .sha1, .md5) and signatures (.rsig with .rcerts and .rsig.tsr) beside each file. Downloads are checked by themselves when they finish.</p>
+        <p class="muted small">Looks for checksum files (.sha256, .sha384, .sha512, .sha1, .md5) and signatures (.rsig with .rcerts and .rsig.tsr) beside each file, and signatures inside .ova and .isi files. PGP signatures (.asc) are shown, not checked. Downloads are checked by themselves when they finish.</p>
       </section>
       <section id="checkBox" class="hidden"><h2>Results</h2><p id="checkSummary" role="status"></p><progress id="checkBar" class="hidden" max="100" aria-label="This file"></progress><div id="checkList" class="dl"></div></section>
     </div>

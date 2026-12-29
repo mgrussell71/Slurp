@@ -2,6 +2,10 @@
 #   <file>.sha256 .sha384 .sha512 .sha1 .md5   checksums
 #   <file>.rsig + <file>.rcerts                an RSA signature of the file, and the certificate it was made with
 #   <file>.rsig.tsr                            a timestamp (RFC 3161): proof of when it was signed
+#   <file>.ova, <file>.ova.signed              an appliance that holds its own signature: a list of its files with their
+#                                              checksums (.mf), and the signature of that list with a certificate (.cert)
+#   <file>.isi                                a OneFS package that ends with its own signature, certificate and timestamp
+#   <file>.asc, <file>.asc.signed              a PGP signature: only recognised, checking one needs the signer's PGP key
 # Uses Windows' own .NET, so no OpenSSL. Dot-source it. Windows PowerShell 5.1 compatible. Keep this file ASCII-only.
 #
 # The certificate comes from the same place as the file, so a matching signature alone proves little: anyone can make a
@@ -28,10 +32,13 @@ function New-Hasher([string]$Kind) {
     }
 }
 
-# Reads the file once for all the hashes wanted. Shared: Size and Read tell how far it is; Stop ends it.
-function Get-Hashes([string]$Path, [string[]]$Kinds, $Shared) {
+# Reads the file once for all the hashes wanted. Parts: pieces of it with a hash of their own, { start, length, kind }, which
+# get theirs in got. Shared: Size and Read tell how far it is; Stop ends it.
+function Get-Hashes([string]$Path, [string[]]$Kinds, $Shared, $Parts) {
     $all = @{}
     foreach ($k in $Kinds) { if (-not $all.ContainsKey($k)) { $all[$k] = New-Hasher $k } }
+    $Parts = @($Parts | Where-Object { $_ })
+    foreach ($p in $Parts) { $p.hasher = New-Hasher $p.kind }
     $fs = New-Object IO.FileStream($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite, 65536, [IO.FileOptions]::SequentialScan)
     try {
         $Shared.Read = [long]0; $Shared.Size = $fs.Length
@@ -39,13 +46,18 @@ function Get-Hashes([string]$Path, [string[]]$Kinds, $Shared) {
         while (($n = $fs.Read($buf, 0, $buf.Length)) -gt 0) {
             if ($Shared.Stop) { throw 'Stopped' }
             foreach ($h in $all.Values) { [void]$h.TransformBlock($buf, 0, $n, $null, 0) }
+            foreach ($p in $Parts) {
+                $from = [Math]::Max([long]$p.start, [long]$Shared.Read); $to = [Math]::Min([long]($p.start + $p.length), [long]($Shared.Read + $n))
+                if ($to -gt $from) { [void]$p.hasher.TransformBlock($buf, [int]($from - $Shared.Read), [int]($to - $from), $null, 0) }
+            }
             $Shared.Read += $n
         }
         $out = @{}
         foreach ($k in $all.Keys) { [void]$all[$k].TransformFinalBlock($buf, 0, 0); $out[$k] = $all[$k].Hash }
+        foreach ($p in $Parts) { [void]$p.hasher.TransformFinalBlock($buf, 0, 0); $p.got = ConvertTo-Hex $p.hasher.Hash }
         $out
     }
-    finally { $fs.Dispose(); foreach ($h in $all.Values) { $h.Dispose() } }
+    finally { $fs.Dispose(); foreach ($h in $all.Values) { $h.Dispose() }; foreach ($p in $Parts) { $p.hasher.Dispose() } }
 }
 
 # ---------------------------------------------------------------- checksum files
@@ -105,11 +117,101 @@ function Read-SignatureFile([string]$Path) {
     , $raw
 }
 
-function Read-Certificates([string]$Path) {
-    $raw = [IO.File]::ReadAllBytes($Path)
+function Read-Certificates([string]$Path) { ConvertTo-Certificates ([IO.File]::ReadAllBytes($Path)) }
+function ConvertTo-Certificates([byte[]]$raw) {
     $pem = [regex]::Matches([Text.Encoding]::ASCII.GetString($raw), '(?s)-----BEGIN (?:TRUSTED |X509 )?CERTIFICATE-----(.+?)-----END')
     if (-not $pem.Count) { New-Object Security.Cryptography.X509Certificates.X509Certificate2 (, $raw); return }
     foreach ($m in $pem) { New-Object Security.Cryptography.X509Certificates.X509Certificate2 (, [Convert]::FromBase64String(($m.Groups[1].Value -replace '\s', ''))) }
+}
+
+# The signature in "SHA256(name)= hex", as it stands before a certificate
+function Read-Seal([byte[]]$seal) {
+    if ([Text.Encoding]::ASCII.GetString($seal) -notmatch '(?m)^\s*(?:RSA-)?SHA\d+\s*\(.+?\)\s*=\s*((?:[0-9A-Fa-f]{2})+)\s*$') { throw 'no signature' }
+    $x = $Matches[1]; $sig = New-Object byte[] ($x.Length / 2)
+    for ($i = 0; $i -lt $sig.Length; $i++) { $sig[$i] = [Convert]::ToByte($x.Substring(2 * $i, 2), 16) }
+    , $sig
+}
+
+# The signature inside an appliance (.ova, a tar file). Nothing when it has none; throws when it has one that makes no sense.
+# { list (its bytes), signature, certs, parts: [{ name, start, length, kind, hash }] }
+function Read-OvaSignature([string]$Path) {
+    if ($Path -notmatch '\.ova(\.signed)?$') { return }
+    $fs = New-Object IO.FileStream($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+    try {
+        $take = { param($Length) $b = New-Object byte[] $Length; $at = 0; while ($at -lt $Length -and ($n = $fs.Read($b, $at, $Length - $at)) -gt 0) { $at += $n }; if ($at -lt $Length) { throw 'cut short' }; , $b }
+        $files = [ordered]@{}; $list = $null; $seal = $null; $odd = $false
+        while ($fs.Position + 512 -le $fs.Length) {
+            $h = & $take 512
+            if (-not $h[0]) { break }
+            if ([Text.Encoding]::ASCII.GetString($h, 257, 5) -ne 'ustar') { if ($files.Count) { throw 'not a tar file' }; return }
+            $name = [Text.Encoding]::UTF8.GetString($h, 0, 100).TrimEnd([char]0)
+            $size = [long]0
+            if ($h[124] -band 0x80) { for ($i = 125; $i -lt 136; $i++) { $size = $size * 256 + $h[$i] } }
+            else { $size = [Convert]::ToInt64(('0' + ([Text.Encoding]::ASCII.GetString($h, 124, 12) -replace '[^0-7]', '')), 8) }
+            $start = $fs.Position
+            if ($size -lt 0 -or $start + $size -gt $fs.Length) { throw 'cut short' }
+            # Anything but a plain file with a name of its own could hide something
+            if ($h[156] -notin 0, 0x30 -or $h[345] -or $files.Contains($name)) { $odd = $true }
+            $files[$name] = @{ name = $name; start = $start; length = $size }
+            if ($name -match '\.(mf|cert)$' -and $size -le 1MB) { if ($name -match '\.mf$') { $list = & $take $size; $listName = $name } else { $seal = & $take $size; $sealName = $name } }
+            $fs.Position = $start + [long][Math]::Ceiling($size / 512) * 512
+        }
+    } finally { $fs.Dispose() }
+    if (-not $seal) { return }
+    if (-not $list -or $odd) { throw 'not as an appliance should be' }
+    $sig = Read-Seal $seal
+    $parts = foreach ($line in [Text.Encoding]::UTF8.GetString($list) -split '\r?\n') {
+        if (-not $line.Trim()) { continue }
+        if ($line -notmatch '^\s*(SHA\d+)\s*\((.+?)\)\s*=\s*([0-9A-Fa-f]+)\s*$' -or -not $SumKinds.Contains($Matches[1].ToLowerInvariant()) -or -not $files.Contains($Matches[2])) { throw 'the list is not readable' }
+        $f = $files[$Matches[2]]; $f.kind = $Matches[1].ToLowerInvariant(); $f.hash = $Matches[3]; $f
+    }
+    # Every file has to be on the list, or something could have been added
+    foreach ($f in $files.Values) { if ($f.name -notin $listName, $sealName -and -not $f.hash) { throw "$($f.name) is not on its list" } }
+    @{ list = $list; signature = $sig; certs = @(ConvertTo-Certificates $seal); parts = @($parts) }
+}
+
+# The signature at the end of a OneFS package (.isi). Same answer as above, and stamp (the timestamp) and stamped (what it is of).
+# From the end: "ISLN", version, and the lengths of the list, the timestamp and the signature with its certificate, which stand
+# before that in the other order. Each entry of the list: length (8 bytes), SHA-256 (32), name (256).
+function Read-IsiSignature([string]$Path) {
+    if ($Path -notmatch '\.isi$') { return }
+    $fs = New-Object IO.FileStream($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+    try {
+        if ($fs.Length -lt 20) { return }
+        $take = { param($Length) $b = New-Object byte[] $Length; $at = 0; while ($at -lt $Length -and ($n = $fs.Read($b, $at, $Length - $at)) -gt 0) { $at += $n }; if ($at -lt $Length) { throw 'cut short' }; , $b }
+        [void]$fs.Seek(-20, 'End'); $end = & $take 20
+        if ([Text.Encoding]::ASCII.GetString($end, 16, 4) -cne 'ISLN') { return }
+        $sigLen, $stampLen, $listLen, $version = 0, 4, 8, 12 | ForEach-Object { [long][BitConverter]::ToUInt32($end, $_) }
+        $body = $fs.Length - 20 - $sigLen - $stampLen - $listLen
+        if ($version -ne 1 -or $sigLen -gt 512KB -or $stampLen -gt 512KB -or $listLen -gt 512KB -or -not $listLen -or $listLen % 296 -or $body -lt 0) { throw 'not as a package should be' }
+        $fs.Position = $body
+        $seal = & $take $sigLen; $stamp = & $take $stampLen; $list = & $take $listLen
+    } finally { $fs.Dispose() }
+    if (-not $sigLen) { return }
+    $at = [long]0
+    $parts = for ($i = 0; $i -lt $listLen; $i += 296) {
+        $len = [BitConverter]::ToInt64($list, $i)
+        if ($len -lt 0 -or $len -gt $body - $at) { throw 'the list is not readable' }
+        @{ name = [Text.Encoding]::ASCII.GetString($list, $i + 40, 256).TrimEnd([char]0); start = $at; length = $len; kind = 'sha256'; hash = ConvertTo-Hex (Get-Part $list ($i + 8) 32) }
+        $at += $len
+    }
+    if ($at -ne $body) { throw 'it holds more than its list says' }
+    @{ list = $list; signature = (Read-Seal $seal); certs = @(ConvertTo-Certificates $seal); parts = @($parts); stamp = $(if ($stampLen) { $stamp }); stamped = $seal }
+}
+function Read-InnerSignature([string]$Path) { if ($Path -match '\.isi$') { Read-IsiSignature $Path } else { Read-OvaSignature $Path } }
+$Inner = '\.(isi|ova|ova\.signed)$'
+
+# The PGP signature beside a file: { file, key }. Nothing when there is none.
+$PgpKinds = 'asc', 'asc.signed'
+function Find-PgpSignature([string]$Path) {
+    foreach ($x in $PgpKinds) {
+        if (-not (Test-Path -LiteralPath "$Path.$x" -PathType Leaf) -or (Get-Item -LiteralPath "$Path.$x").Length -gt 64KB) { continue }
+        if ([IO.File]::ReadAllText("$Path.$x") -notmatch '(?s)-----BEGIN PGP SIGNATURE-----.*?\n\r?\n(.+?)\r?\n(?:=|-----END)') { continue }
+        $key = ''
+        # It names the key it was made with: a fingerprint, or the end of one
+        try { if ((ConvertTo-Hex ([Convert]::FromBase64String(($Matches[1] -replace '\s', '')))) -match '162104([0-9A-F]{40})|0910([0-9A-F]{16})') { $key = "$($Matches[1])$($Matches[2])" } } catch { }
+        return @{ file = [IO.Path]::GetFileName("$Path.$x"); key = $key }
+    }
 }
 
 # Which hash an RSA signature was made over: it says so inside, once opened with the public key. Empty: not made with this key.
@@ -136,8 +238,7 @@ function Get-ChainProblems($Certificate, $Extra, [string]$Use, [DateTime]$At, [s
 }
 
 # When the signature was made, by a timestamp Windows trusts. Throws what is wrong with it.
-function Read-Timestamp([string]$Path, [string]$SignaturePath) {
-    $data = [IO.File]::ReadAllBytes($Path)
+function Read-Timestamp([byte[]]$data, [byte[]]$Covered) {
     try {
         # An answer (status, token), or the token alone
         $first = Read-Der $data (Read-Der $data 0).Start
@@ -160,7 +261,7 @@ function Read-Timestamp([string]$Path, [string]$SignaturePath) {
     } catch { throw 'it could not be read' }
     if (-not $kind) { throw 'it uses a hash Slurp does not know' }
     $h = New-Hasher $kind
-    if ((ConvertTo-Hex $h.ComputeHash([IO.File]::ReadAllBytes($SignaturePath))) -ne (ConvertTo-Hex (Get-Part $info $digest.Start $digest.Length))) { throw 'it belongs to another signature' }
+    if ((ConvertTo-Hex $h.ComputeHash($Covered)) -ne (ConvertTo-Hex (Get-Part $info $digest.Start $digest.Length))) { throw 'it belongs to another signature' }
     try { $cms.CheckSignature($true) } catch { throw 'it was changed after it was made' }
     $signer = $cms.SignerInfos[0].Certificate
     if (-not $signer -or @(Get-ChainProblems $signer $cms.Certificates '1.3.6.1.5.5.7.3.8' $when 'NoCheck').Count) { throw 'Windows does not trust who made it' }
@@ -180,27 +281,30 @@ function Test-Package([string]$Dir, [string]$Name, $Sums, $Shared) {
 
     # The signature and its certificate first: they say which hashes are needed
     $sigPath = "$path.rsig"; $certPath = "$path.rcerts"
-    $hasSig = Test-Path -LiteralPath $sigPath; $signKind = ''; $signer = $null; $sigWhy = ''
+    $hasSig = Test-Path -LiteralPath $sigPath; $signKind = ''; $signer = $null; $sigWhy = ''; $ova = $null; $sigError = 'the signature or certificate could not be read'
+    if (-not $hasSig) { try { $ova = Read-InnerSignature $path } catch { $ova = @{ certs = @() }; $sigWhy = 'the one inside could not be read' }; $hasSig = [bool]$ova }
     if ($hasSig) {
-        if (-not (Test-Path -LiteralPath $certPath)) { $sigWhy = 'the certificate (.rcerts) is not here' }
+        if ($sigWhy) { }
+        elseif (-not $ova -and -not (Test-Path -LiteralPath $certPath)) { $sigWhy = 'the certificate (.rcerts) is not here' }
         else {
             try {
-                $sig = Read-SignatureFile $sigPath
-                $certs = @(Read-Certificates $certPath)
+                if ($ova) { $sig = $ova.signature; $certs = $ova.certs }
+                else { $sig = Read-SignatureFile $sigPath; $certs = @(Read-Certificates $certPath) }
                 foreach ($c in $certs) {
                     $rsa = [Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPublicKey($c)
                     if (-not $rsa) { continue }
                     $signKind = Get-SignedHashKind $rsa $sig
                     if ($signKind) { $signer = $c; break }
                 }
-            } catch { $certs = @(); $sigWhy = 'the signature or certificate could not be read' }
+            } catch { $certs = @(); $sigWhy = $sigError }
         }
     }
     $good = @($Sums | Where-Object { $_.hash })
     foreach ($s in @($Sums | Where-Object { -not $_.hash })) { & $say 'part' "The $($SumKinds[$s.kind][0]) file could not be read" }
-    $kinds = @($good | ForEach-Object { $_.kind }) + @($signKind | Where-Object { $_ })
+    $kinds = @($good | ForEach-Object { $_.kind }) + @($signKind | Where-Object { $_ -and -not $ova })
     $have = @{}
-    if ($kinds.Count) { $have = Get-Hashes $path $kinds $Shared }
+    $parts = if ($ova) { $ova.parts }
+    if ($kinds.Count -or $parts) { $have = Get-Hashes $path $kinds $Shared $parts }
 
     $matched = @(); $wrong = @()
     foreach ($s in $good) {
@@ -212,15 +316,21 @@ function Test-Package([string]$Dir, [string]$Name, $Sums, $Shared) {
 
     $who = ''; $doubt = $sigWhy; $sigBad = ''
     if ($hasSig -and -not $sigWhy) {
-        $valid = $signer -and [Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPublicKey($signer).VerifyHash($have[$signKind], $sig,
+        $signed = $(if ($ova) { if ($signKind) { (New-Hasher $signKind).ComputeHash($ova.list) } } else { $have[$signKind] })
+        $valid = $signer -and [Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPublicKey($signer).VerifyHash($signed, $sig,
             (New-Object Security.Cryptography.HashAlgorithmName $signKind.ToUpperInvariant()), [Security.Cryptography.RSASignaturePadding]::Pkcs1)
-        if (-not $valid) { $sigBad = 'The signature does not belong to this file'; & $say 'bad' $sigBad }
+        $changed = @($parts | Where-Object { $_ -and $_.got -ne $_.hash } | ForEach-Object { $_.name })
+        if ($valid -and $changed.Count) { $sigBad = 'It was changed after it was signed'; & $say 'bad' "${sigBad}: $($changed -join ', ')" }
+        elseif (-not $valid) { $sigBad = 'The signature does not belong to this file'; & $say 'bad' $sigBad }
         else {
             $who = $signer.GetNameInfo('SimpleName', $false)
-            & $say 'ok' "The signature belongs to this file ($($SumKinds[$signKind][0]))"
+            & $say 'ok' $(if ($ova) { "The signature inside belongs to it, and so does all it holds ($(@($parts).Count) $(if (@($parts).Count -eq 1) { 'part' } else { 'parts' }))" } else { "The signature belongs to this file ($($SumKinds[$signKind][0]))" })
             $when = Get-Now; $proven = $false
-            if (Test-Path -LiteralPath "$sigPath.tsr") {
-                try { $t = Read-Timestamp "$sigPath.tsr" $sigPath; $when = $t.Time; $proven = $true; & $say 'ok' "Signed before $($when.ToString('yyyy-MM-dd HH:mm')) UTC, says $($t.By)" }
+            if ($ova.stamp -or (-not $ova -and (Test-Path -LiteralPath "$sigPath.tsr"))) {
+                try {
+                    $t = $(if ($ova) { Read-Timestamp $ova.stamp $ova.stamped } else { Read-Timestamp ([IO.File]::ReadAllBytes("$sigPath.tsr")) ([IO.File]::ReadAllBytes($sigPath)) })
+                    $when = $t.Time; $proven = $true; & $say 'ok' "Signed before $($when.ToString('yyyy-MM-dd HH:mm')) UTC, says $($t.By)"
+                }
                 catch { & $say 'part' "The timestamp proves nothing: $($_.Exception.Message)" }
             }
             else { & $say '' 'No timestamp' }
@@ -240,7 +350,23 @@ function Test-Package([string]$Dir, [string]$Name, $Sums, $Shared) {
         }
     }
     elseif ($hasSig) { & $say 'part' "The signature was not checked: $sigWhy" }
-    else { & $say '' 'Not signed' }
+    $pgp = Find-PgpSignature $path; $of = $Name -replace '\.asc(\.signed)?$', ''; $isPgp = $false
+    if ($of -ne $Name) { $isPgp = [bool](Find-PgpSignature (Join-Path $Dir $of)) }
+    if ($pgp) { & $say 'part' "$($pgp.file) is its PGP signature$(if ($pgp.key) { ", by key $($pgp.key)" }). Slurp can't check that kind: it needs the signer's PGP key" }
+    elseif ($isPgp) { & $say '' "This is the PGP signature of $of" }
+    elseif (-not $hasSig) {
+        & $say '' 'Not signed'
+        # What a zip holds may be signed all the same
+        if ($Name -like '*.zip') {
+            try {
+                Add-Type -AssemblyName System.IO.Compression.FileSystem
+                $zip = [IO.Compression.ZipFile]::OpenRead($path)
+                try { $in = @($zip.Entries | Where-Object { $_.FullName -match $Inner } | ForEach-Object { $_.FullName }) } finally { $zip.Dispose() }
+                if ($in.Count) { & $say 'part' "It holds $($in -join ', '), which may be signed itself: unzip it and check again" }
+            } catch { }
+        }
+    }
+    if (-not $hasSig -and $Name -like '*.ova' -and (Test-Path -LiteralPath "$path.signed" -PathType Leaf)) { & $say '' "There is a signed copy: $Name.signed" }
 
     if ($wrong.Count) { return (& $answer 'bad' "$($wrong -join ' and ') does not match") }
     if ($sigBad) { return (& $answer 'bad' $sigBad) }
@@ -248,15 +374,18 @@ function Test-Package([string]$Dir, [string]$Name, $Sums, $Shared) {
     $start = $(if ($matched.Count) { $sumText } else { 'No checksum' })
     if ($who) { return (& $answer 'part' "$start. Signed as $who, but $doubt") }
     if ($hasSig) { return (& $answer 'part' "$start. The signature was not checked: $doubt") }
+    if ($pgp) { return (& $answer 'part' "$start. It has a PGP signature, which Slurp can't check") }
     if (-not $matched.Count) { return (& $answer 'part' 'The checksum file could not be read') }
-    & $answer 'part' "$sumText, not signed"
+    & $answer 'part' $(if ($isPgp) { "$sumText. This is the signature of $of" } else { "$sumText, not signed" })
 }
 
 # ---------------------------------------------------------------- a download, a folder
 
+function Test-SignedInside([string]$Path) { try { [bool](Read-InnerSignature $Path) } catch { $true } }
+
 function Test-HasProof([string]$Dir, [string]$Name) {
-    foreach ($x in @($SumKinds.Keys) + 'rsig') { if (Test-Path -LiteralPath (Join-Path $Dir "$Name.$x") -PathType Leaf) { return $true } }
-    $false
+    foreach ($x in @($SumKinds.Keys) + 'rsig' + $PgpKinds) { if (Test-Path -LiteralPath (Join-Path $Dir "$Name.$x") -PathType Leaf) { return $true } }
+    Test-SignedInside (Join-Path $Dir $Name)
 }
 
 function Test-Download([string]$Dir, [string]$Name, $Shared) {
@@ -271,12 +400,15 @@ function Test-Download([string]$Dir, [string]$Name, $Shared) {
 
 # Checks everything in a folder that came with something to check it by. Rows go to Shared.Items as they are done.
 function Test-Folder([string]$Folder, [bool]$Deep, $Shared) {
-    $side = '\.(' + (@($SumKinds.Keys) -join '|') + '|rsig|rcerts|tsr)$'
+    $side = '\.(' + (@($SumKinds.Keys) -join '|') + '|rsig|rcerts|tsr|asc|asc\.signed)$'
     $files = @(Get-ChildItem -LiteralPath $Folder -File -Recurse:$Deep -ErrorAction SilentlyContinue)
     $work = [ordered]@{}
     foreach ($f in $files | Sort-Object FullName) {
-        if ($f.Name -notmatch $side) { continue }
-        $rows = if ($f.Name -match '\.rsig$') { @{ name = $f.BaseName } } elseif ($f.Name -match '\.(rcerts|tsr)$') { @() } else { try { @(Read-SumFile $f.DirectoryName $f.Name) } catch { @{ name = $f.BaseName; kind = $f.Extension.TrimStart('.').ToLowerInvariant(); hash = '' } } }
+        if ($f.Name -notmatch $side) {
+            if ($f.Name -match $Inner -and -not $work.Contains($f.FullName) -and (Test-SignedInside $f.FullName)) { $work[$f.FullName] = @{ Dir = $f.DirectoryName; Name = $f.Name; Sums = @() } }
+            continue
+        }
+        $rows = if ($f.Name -match '\.asc(\.signed)?$') { @{ name = $f.Name -replace '\.asc(\.signed)?$', '' } } elseif ($f.Name -match '\.rsig$') { @{ name = $f.BaseName } } elseif ($f.Name -match '\.(rcerts|tsr)$') { @() } else { try { @(Read-SumFile $f.DirectoryName $f.Name) } catch { @{ name = $f.BaseName; kind = $f.Extension.TrimStart('.').ToLowerInvariant(); hash = '' } } }
         foreach ($r in @($rows)) {
             $key = Join-Path $f.DirectoryName $r.name
             if (-not $work.Contains($key)) { $work[$key] = @{ Dir = $f.DirectoryName; Name = $r.name; Sums = @() } }

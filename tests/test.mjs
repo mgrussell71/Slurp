@@ -196,7 +196,7 @@ try {
   check('a broken release changes nothing', await until(`$('bannerText').textContent.includes('error in Server.ps1')`) && !read('app/Server.ps1').endsWith('if (') && !fs.existsSync(path.join(root, 'backups')), await js(`$('bannerText').textContent`));
   releases = [second, first]; await checkNow(); await shot('update.png');
   await click('updateNow');
-  check('the update is installed and the app comes back', await until(`window.second && $('updateButton').textContent.includes('Up to date')`, 40), await js(`$('bannerText').textContent`));
+  check('the update is installed and the app comes back', await until(`window.second && document.readyState==='complete' && $('updateButton').textContent.includes('Up to date')`, 40), await js(`$('bannerText').textContent`));
   check('it says which release it is', (await js(`$('appVersion').textContent`)).startsWith('Release 2, 2026-01-0'), await js(`$('appVersion').textContent`));
   check('old app files are gone, other files stay', !fs.existsSync(path.join(root, 'app/ui/old.js')) && read('mine.txt') === 'mine' && read('README.md').endsWith('second'));
   check('a new top file arrives', fs.existsSync(path.join(root, 'Slurp.lnk')));

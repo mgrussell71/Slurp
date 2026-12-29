@@ -53,7 +53,7 @@ function shownLinks() {
 }
 const chosen = () => shownLinks().filter((l) => l.on);
 // The checksum and signature files that go with the chosen ones, if the page has them: same name and same place
-const SIDE = ['sha256', 'sha384', 'sha512', 'sha1', 'md5', 'rsig', 'rcerts', 'rsig.tsr'];
+const SIDE = ['sha256', 'sha384', 'sha512', 'sha1', 'md5', 'rsig', 'rcerts', 'rsig.tsr', 'asc', 'asc.signed'];
 const place = (l) => l.url.split(/[?#]/)[0].replace(/[^/]*$/, '');
 function goWith(list) {
   const want = new Set(list.flatMap((l) => SIDE.map((x) => `${place(l)} ${l.name}.${x}`.toLowerCase()))), have = new Set(list);

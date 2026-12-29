@@ -32,6 +32,9 @@ Downloads are checked when they finish, if the page also had something to check 
 
 - **Checksum**: `name.sha256`, `.sha384`, `.sha512`, `.sha1` or `.md5`. Shows that the file is whole.
 - **Signature**: `name.rsig` with the certificate `name.rcerts`, and the timestamp `name.rsig.tsr` if there is one. Shows who made it.
+- **Signed appliance**: an `.ova` (or `.ova.signed`) that holds its own signature.
+- **OneFS package**: an `.isi`, which ends with its own signature and timestamp.
+- **PGP signature** (`.asc`, `.asc.signed`): shown, but not checked. That needs the signer's PGP key.
 
 | | |
 |---|---|

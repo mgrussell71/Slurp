@@ -78,9 +78,60 @@ try {
     $f = New-File 'junk.bin'; Sign $f $sk $signer; [IO.File]::WriteAllText("$f.rcerts", 'junk'); $r = Run 'junk.bin'; Check 'an unreadable certificate is not a pass' ($r.state -eq 'part' -and $r.text -match 'could not be read') $r
     $f = New-File 'both.bin'; Sign $f $sk $signer; [IO.File]::WriteAllText("$f.sha256", '0' * 64); $r = Run 'both.bin'; Check 'a good signature does not hide a wrong checksum' ($r.state -eq 'bad' -and $r.text -eq 'SHA-256 does not match') $r
 
+    # Appliances with their signature inside
+    function New-Ova([string]$Name, [scriptblock]$Before, [scriptblock]$After, $Key = $sk, $Cert = $signer) {
+        $d = "$t\ova-$Name"; [void][IO.Directory]::CreateDirectory($d)
+        [IO.File]::WriteAllText("$d\a.ovf", '<ovf/>'); [IO.File]::WriteAllBytes("$d\a-disk1.vmdk", (New-Object byte[] 5000000))
+        [IO.File]::WriteAllText("$d\a.mf", "SHA256(a.ovf)= $(Get-Sha "$d\a.ovf")`nSHA256(a-disk1.vmdk)= $(Get-Sha "$d\a-disk1.vmdk")`n")
+        $names = 'a.ovf', 'a.mf', 'a.cert', 'a-disk1.vmdk'
+        if ($Before) { . $Before }
+        $s = $Key.SignData([IO.File]::ReadAllBytes("$d\a.mf"), $sha256, $pkcs)
+        [IO.File]::WriteAllText("$d\a.cert", "SHA256(a.mf)= $((ConvertTo-Hex $s).ToLower())`n" + (ConvertTo-Pem $Cert.RawData 'CERTIFICATE'))
+        if ($After) { . $After }
+        & "$env:SystemRoot\System32\tar.exe" --format ustar -cf "$t\$Name" -C $d $names
+        Remove-Item $d -Recurse
+        Run $Name
+    }
+    $r = New-Ova 'good.ova.signed'; Check 'a signed appliance' ($r.state -eq 'ok' -and $r.text -eq 'Signed by Example Vendor' -and ($r.details | ConvertTo-Json) -match '2 parts') $r
+    $r = New-Ova 'disk.ova' $null { $x = [IO.File]::ReadAllBytes("$d\a-disk1.vmdk"); $x[4500000] = 1; [IO.File]::WriteAllBytes("$d\a-disk1.vmdk", $x) }; Check 'a changed disk fails' ($r.state -eq 'bad' -and ($r.details | ConvertTo-Json) -match 'a-disk1.vmdk') $r
+    $r = New-Ova 'list.ova' $null { [IO.File]::WriteAllText("$d\a.ovf", '<evil/>'); [IO.File]::WriteAllText("$d\a.mf", "SHA256(a.ovf)= $(Get-Sha "$d\a.ovf")`nSHA256(a-disk1.vmdk)= $(Get-Sha "$d\a-disk1.vmdk")`n") }; Check 'a changed list fails' ($r.state -eq 'bad') $r
+    $r = New-Ova 'extra.ova' $null { [IO.File]::WriteAllText("$d\more.txt", 'x'); $names += 'more.txt' }; Check 'an added file is not a pass' ($r.state -eq 'part' -and $r.text -match 'could not be read') $r
+    $r = New-Ova 'twice.ova' $null { $names += 'a.ovf' }; Check 'the same name twice is not a pass' ($r.state -eq 'part') $r
+    $r = New-Ova 'web.ova' $null $null $wk $web; Check 'an appliance signed with a website certificate is not a pass' ($r.state -eq 'part' -and $r.text -match 'not meant for') $r
+    $r = New-Ova 'plain.ova' $null { $names = 'a.ovf', 'a.mf', 'a-disk1.vmdk' }; Check 'an unsigned appliance has nothing to check' (-not (Test-HasProof $t 'plain.ova') -and (Test-HasProof $t 'good.ova.signed'))
+    [IO.File]::WriteAllText("$t\plain.ova.sha256", (Get-Sha "$t\plain.ova")); $r = Run 'plain.ova'; Check 'nor is it called signed' ($r.text -eq 'SHA-256 matches, not signed') $r
+
+    # OneFS packages, signed at their end
+    function New-Isi([string]$Name, [scriptblock]$Before, [switch]$NoStamp) {
+        $a = [byte[]](1..200); $b = New-Object byte[] 4194400; $extra = [byte[]]@()    # the second part crosses from one read to the next
+        $h = [Security.Cryptography.SHA256]::Create(); $list = @()
+        foreach ($p in $a, $b) { $n = New-Object byte[] 256; $n[0] = 65; $list += [BitConverter]::GetBytes([long]$p.Length) + $h.ComputeHash($p) + $n }
+        $seal = [Text.Encoding]::ASCII.GetBytes("RSA-SHA256(manifest)= $((ConvertTo-Hex $sk.SignData([byte[]]$list, $sha256, $pkcs)).ToLower())`n" + (ConvertTo-Pem $signer.RawData 'CERTIFICATE'))
+        $stamp = [byte[]]@()
+        if (-not $NoStamp) { [IO.File]::WriteAllBytes("$t\seal.rsig", $seal); Stamp "$t\seal"; $stamp = [IO.File]::ReadAllBytes("$t\seal.rsig.tsr"); Remove-Item "$t\seal.*" }
+        if ($Before) { . $Before }
+        $sizes = [byte[]]@($seal.Length, $stamp.Length, $list.Count, 1 | ForEach-Object { [BitConverter]::GetBytes([uint32]$_) })
+        $o = [IO.File]::Create("$t\$Name"); foreach ($x in $a, $b, $extra, $seal, $stamp, [byte[]]$list, $sizes, [Text.Encoding]::ASCII.GetBytes('ISLN')) { $o.Write([byte[]]$x, 0, $x.Length) }; $o.Close()
+        Run $Name
+    }
+    $r = New-Isi 'good.isi'; Check 'a signed OneFS package' ($r.state -eq 'ok' -and ($r.details | ConvertTo-Json) -match 'Test Clock') $r
+    $r = New-Isi 'plain.isi' $null -NoStamp; Check 'one without a timestamp' ($r.state -eq 'ok' -and ($r.details | ConvertTo-Json) -match 'No timestamp') $r
+    $r = New-Isi 'changed.isi' { $b[4194350] = 1 }; Check 'a changed package fails' ($r.state -eq 'bad' -and $r.text -match 'changed after it was signed') $r
+    $r = New-Isi 'list.isi' { $list[100] = 1 }; Check 'a package with a changed list fails' ($r.state -eq 'bad') $r
+    $r = New-Isi 'extra.isi' { $extra = [byte[]](1, 2, 3) }; Check 'a package with something added is not a pass' ($r.state -eq 'part') $r
+    Compress-Archive -LiteralPath "$t\good.ova.signed" "$t\holds.zip"; [IO.File]::WriteAllText("$t\holds.zip.sha256", (Get-Sha "$t\holds.zip")); $r = Run 'holds.zip'; Check 'a zip with an appliance says so' (($r.details | ConvertTo-Json) -match 'good.ova.signed, which may be signed itself') $r
+
+    # PGP: a made-up signature that names its key
+    $pgp = "-----BEGIN PGP SIGNATURE-----`n`n" + [Convert]::ToBase64String([byte[]](0x89, 1, 0xB3, 4, 0, 1, 8, 0, 0x1D, 0x16, 0x21, 4) + [byte[]](1..20) + [byte[]](9, 9)) + "`n=abcd`n-----END PGP SIGNATURE-----`n"
+    $f = New-File 'pgp.tgz'; [IO.File]::WriteAllText("$f.asc.signed", $pgp); [IO.File]::WriteAllText("$f.asc.signed.md5", (Get-Sha "$f.asc.signed" MD5)); [IO.File]::WriteAllText("$f.sha256", (Get-Sha $f))
+    $r = Run 'pgp.tgz'; Check 'a PGP signature is told, with its key, and is not a pass' ($r.state -eq 'part' -and $r.text -match "PGP signature, which Slurp can't check" -and ($r.details | ConvertTo-Json) -match '0102030405060708090A0B0C0D0E0F1011121314') $r
+    $r = Run 'pgp.tgz.asc.signed'; Check 'the signature file is called what it is' ($r.text -eq 'MD5 matches. This is the signature of pgp.tgz') $r
+
     # Two years on, the certificates have expired
     function Get-Now { [DateTime]::UtcNow.AddYears(2) }
     $r = Run 'vendor.tgz'; Check 'expired since, but a timestamp proves it was signed in time' ($r.state -eq 'ok') $r
+    $r = Run 'good.isi'; Check 'a package too' ($r.state -eq 'ok') $r
+    $r = Run 'plain.isi'; Check 'but not without a timestamp' ($r.state -eq 'part' -and $r.text -match 'no timestamp proves') $r
     $r = Run 'raw.bin'; Check 'expired without a timestamp is not a pass' ($r.state -eq 'part' -and $r.text -match 'no timestamp proves') $r
     $f = New-File 'stolen.bin'; Sign $f $sk $signer; Copy-Item "$t\vendor.tgz.rsig.tsr" "$f.rsig.tsr"; $r = Run 'stolen.bin'; Check 'a timestamp of something else proves nothing' ($r.state -eq 'part' -and ($r.details | ConvertTo-Json) -match 'another signature') $r
     $b = [IO.File]::ReadAllBytes("$t\vendor.tgz.rsig.tsr"); $b[$b.Length - 5] = $b[$b.Length - 5] -bxor 1; Copy-Item "$t\vendor.tgz" "$t\bent.tgz"; Copy-Item "$t\vendor.tgz.rsig" "$t\bent.tgz.rsig"; Copy-Item "$t\vendor.tgz.rcerts" "$t\bent.tgz.rcerts"; [IO.File]::WriteAllBytes("$t\bent.tgz.rsig.tsr", $b)
@@ -91,7 +142,7 @@ try {
     $f = New-File 'deep\in.bin'; [IO.File]::WriteAllText("$t\deep\ALL.sha256", "$(Get-Sha $f)  in.bin`n$('c' * 64)  gone.bin`n$('c' * 64)  ..\..\outside.bin")
     $sh = @{ Stop = $false; Items = New-Object Collections.ArrayList }; Test-Folder $t $false $sh
     $n = @($sh.Items | ForEach-Object { $_.name })
-    Check 'a folder: each file once, none of what goes with them' ($n -contains 'vendor.tgz' -and @($n | Select-Object -Unique).Count -eq $n.Count -and -not ($n -match 'rsig|sha256$|deep') -and $sh.Total -eq $n.Count) $n
+    Check 'a folder: each file once, none of what goes with them' ($n -contains 'vendor.tgz' -and $n -contains 'good.ova.signed' -and $n -contains 'pgp.tgz' -and @($n | Select-Object -Unique).Count -eq $n.Count -and -not ($n -match 'rsig|sha256$|deep') -and $sh.Total -eq $n.Count) $n
     $sh = @{ Stop = $false; Items = New-Object Collections.ArrayList }; Test-Folder "$t\" $true $sh
     $d = @($sh.Items | Where-Object { $_.name -like 'deep\*' })
     Check 'with subfolders, a list of several files' (($d | Where-Object { $_.name -eq 'deep\in.bin' }).text -eq 'SHA-256 matches, not signed' -and ($d | Where-Object { $_.name -eq 'deep\gone.bin' }).text -match 'not here' -and -not ($d.name -match 'outside')) $d
