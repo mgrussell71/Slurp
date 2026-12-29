@@ -52,10 +52,19 @@ function shownLinks() {
     && (!inc.length || inc.some((r) => r.test(l.name))) && !exc.some((r) => r.test(l.name)));
 }
 const chosen = () => shownLinks().filter((l) => l.on);
+// The checksum and signature files that go with the chosen ones, if the page has them: same name and same place
+const SIDE = ['sha256', 'sha384', 'sha512', 'sha1', 'md5', 'rsig', 'rcerts', 'rsig.tsr'];
+const place = (l) => l.url.split(/[?#]/)[0].replace(/[^/]*$/, '');
+function goWith(list) {
+  const want = new Set(list.flatMap((l) => SIDE.map((x) => `${place(l)} ${l.name}.${x}`.toLowerCase()))), have = new Set(list);
+  return want.size ? state.links.filter((l) => !have.has(l) && want.has(`${place(l)} ${l.name}`.toLowerCase())) : [];
+}
 
 function countLinks() {
-  const n = chosen().length;
-  $('linkCount').textContent = `${state.links.length} found, ${shownLinks().length} shown, ${n} checked`;
+  const list = chosen(), side = goWith(list), n = list.length + ($('with').checked ? side.length : 0);
+  show('withBox', side.length > 0);
+  $('withText').textContent = `Also get the ${side.length === 1 ? 'file' : `${side.length} files`} to check ${list.length === 1 ? 'it' : 'them'} with (checksums, signatures)`;
+  $('linkCount').textContent = `${state.links.length} found, ${shownLinks().length} shown, ${list.length} checked`;
   $('download').textContent = n ? `Download ${plural(n, 'file')}` : 'Download';
   $('download').disabled = !n;
 }
@@ -95,6 +104,8 @@ $('include').addEventListener('input', drawLinks);
 $('exclude').addEventListener('input', drawLinks);
 $('checkAll').addEventListener('click', () => { shownLinks().forEach((l) => { l.on = true; }); drawLinks(); });
 $('checkNone').addEventListener('click', () => { state.links.forEach((l) => { l.on = false; }); drawLinks(); });
+$('with').checked = prefs.get('with', true);
+$('with').addEventListener('change', () => { prefs.set('with', $('with').checked); countLinks(); });
 $('folder').addEventListener('change', () => prefs.set('folder', $('folder').value.trim()));
 $('browse').addEventListener('click', guard(async () => {
   $('browse').disabled = true;
@@ -104,7 +115,7 @@ $('browse').addEventListener('click', guard(async () => {
   } finally { $('browse').disabled = false; }
 }));
 $('download').addEventListener('click', guard(async () => {
-  const items = chosen().map((l) => ({ url: l.url, name: l.name }));
+  const list = chosen(), items = [...list, ...($('with').checked ? goWith(list) : [])].map((l) => ({ url: l.url, name: l.name }));
   $('download').disabled = true;
   try { setQueue(await api('POST', '/api/download', { folder: $('folder').value, items })); } finally { countLinks(); }
   state.links.forEach((l) => { l.on = false; }); drawLinks();
@@ -154,7 +165,7 @@ function setQueue(q) {
     state.rate = state.rate ? state.rate * 0.7 + rate * 0.3 : rate; last = { at: now, got };
   } else if (!last) last = { at: now, got };
   if (!left) { last = null; state.rate = 0; }
-  $('dlSummary').textContent = !items.length ? '' : [`${n('Done')} of ${items.length} done`, n('Failed') ? `${n('Failed')} failed` : '', left && state.rate ? `${size(Math.round(state.rate))}/s` : '', !left && q.busy ? 'checking SHA-256' : ''].filter(Boolean).join(', ');
+  $('dlSummary').textContent = !items.length ? '' : [`${n('Done')} of ${items.length} done`, n('Failed') ? `${n('Failed')} failed` : '', left && state.rate ? `${size(Math.round(state.rate))}/s` : '', !left && q.busy ? 'checking files' : ''].filter(Boolean).join(', ');
   $('dlCount').textContent = items.length ? `${n('Done')}/${items.length}` : '';
   show('job', left > 0); $('job').textContent = `Downloading: ${n('Done')} of ${items.length} done`;
   $('stop').disabled = !left;
@@ -196,8 +207,8 @@ $('looks').append(
 // ---------------------------------------------------------------- the frame
 
 function readRoute() {
-  const to = ['downloads', 'settings'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'grab';
-  for (const p of ['grab', 'downloads', 'settings']) show(`p-${p}`, p === to);
+  const to = ['downloads', 'check', 'settings'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'grab';
+  for (const p of ['grab', 'downloads', 'check', 'settings']) show(`p-${p}`, p === to);
   document.querySelectorAll('a.place').forEach((a) => { if (a.getAttribute('href') === `#${to}`) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
 }
 window.addEventListener('hashchange', readRoute);
@@ -225,6 +236,7 @@ guard(async () => {
   const app = await api('GET', '/api/app');
   $('folder').value = prefs.get('folder') || app.folder;
   startUpdates(app);
+  startCheck();
   await api('POST', '/api/queue/atonce', { count: prefs.get('atOnce', 3) });
   setQueue(await api('GET', '/api/queue'));
 })();

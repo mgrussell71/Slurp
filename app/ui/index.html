@@ -15,7 +15,7 @@
   <nav id="rail" aria-label="Slurp">
     <div class="brand">Slurp</div>
     <button id="updateButton" class="small hidden" aria-live="polite">Check for updates</button>
-    <div id="places"><a class="place" href="#grab">Grab links</a><a class="place" href="#downloads">Downloads <span class="n" id="dlCount"></span></a></div>
+    <div id="places"><a class="place" href="#grab">Grab links</a><a class="place" href="#downloads">Downloads <span class="n" id="dlCount"></span></a><a class="place" href="#check">Check files</a></div>
     <span class="gap"></span>
     <a id="job" class="hidden" href="#downloads"></a>
     <a class="place" href="#settings">Settings</a>
@@ -44,6 +44,7 @@
         <p id="noLinks" class="empty hidden"></p>
       </section>
       <div class="bar stick">
+        <label id="withBox" class="with hidden"><input type="checkbox" id="with"> <span id="withText"></span></label>
         <label for="folder">Save to</label><input id="folder" class="grow" autocomplete="off" spellcheck="false">
         <button id="browse">Browse</button><button class="change" id="download" disabled>Download</button>
       </div>
@@ -52,6 +53,21 @@
       <div class="head"><div class="t"><h1>Downloads</h1><p class="muted" id="dlSummary"></p></div>
         <button id="stop">Stop</button><button id="retryAll">Retry all</button><button id="clear">Clear finished</button><button id="open">Open folder</button></div>
       <section><h2>Files</h2><div id="dlList" class="dl"></div><p id="dlNone" class="empty">Nothing yet. Check some links on Grab links and choose Download.</p></section>
+    </div>
+    <div class="pane hidden" id="p-check">
+      <div class="head"><div class="t"><h1>Check files</h1><p class="muted">Is what you downloaded whole, and who signed it? Files are only read, never changed.</p></div></div>
+      <section>
+        <h2>Folder</h2>
+        <form class="row" id="checkForm">
+          <input id="checkFolder" class="grow" aria-label="Folder to check" placeholder="D:\Downloads" autocomplete="off" spellcheck="false">
+          <button type="button" id="checkBrowse">Browse</button>
+          <button class="strong" id="checkGo">Check folder</button>
+          <button type="button" id="checkStop" disabled>Stop</button>
+        </form>
+        <label class="ck"><input type="checkbox" id="checkDeep"> Include subfolders</label>
+        <p class="muted small">Looks for checksum files (.sha256, .sha384, .sha512, .sha1, .md5) and signatures (.rsig with .rcerts and .rsig.tsr) beside each file. Downloads are checked by themselves when they finish.</p>
+      </section>
+      <section id="checkBox" class="hidden"><h2>Results</h2><p id="checkSummary" role="status"></p><progress id="checkBar" class="hidden" max="100" aria-label="This file"></progress><div id="checkList" class="dl"></div></section>
     </div>
     <div class="pane hidden" id="p-settings">
       <div class="head"><div class="t"><h1>Settings</h1><p class="muted">Changes are saved as you make them.</p></div></div>
@@ -62,6 +78,7 @@
   </main>
 </div>
 <script src="app.js"></script>
+<script src="check.js"></script>
 <script src="update.js"></script>
 </body>
 </html>

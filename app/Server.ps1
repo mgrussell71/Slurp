@@ -4,7 +4,7 @@
 .DESCRIPTION
     Started by Launch.ps1 as the person at the keyboard. Serves the page and a JSON API on http://localhost:<Port>/
     only; every /api/ call must carry the X-Token header. Finding links and downloading is done by the functions of
-    Slurp.ps1, updates by those of Updater.ps1. Windows PowerShell 5.1 compatible. Keep this file ASCII-only.
+    Slurp.ps1, checks by Verify.ps1, updates by Updater.ps1. Windows PowerShell 5.1 compatible. Keep this file ASCII-only.
 #>
 param(
     [Parameter(Mandatory = $true)][int]$Port,
@@ -20,6 +20,8 @@ $Engine = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot 'Slurp.ps1'))
 . $Engine
 $Updater = Join-Path $PSScriptRoot 'Updater.ps1'
 . $Updater -Api $UpdateApi
+$Verify = Join-Path $PSScriptRoot 'Verify.ps1'
+. $Verify
 $AppRoot = Split-Path $PSScriptRoot -Parent
 $UiDir = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot 'ui'))
 $ContentTypes = @{ '.html' = 'text/html; charset=utf-8'; '.js' = 'text/javascript; charset=utf-8'; '.css' = 'text/css; charset=utf-8'; '.svg' = 'image/svg+xml' }
@@ -37,7 +39,8 @@ $script:LeftAt = $null
 $script:Queue = New-Object Collections.ArrayList
 $script:NextId = 1
 $script:AtOnce = 3
-$script:Hash = $null
+$script:Hash = $null      # the finished download that is being checked
+$script:Folder = $null    # the folder check, running or done
 $script:Waiting = New-Object Collections.ArrayList    # requests answered when their background work is done
 $script:LastStep = [DateTime]::MinValue
 
@@ -201,29 +204,54 @@ function Add-Downloads([string]$Folder, $Wanted) {
     }
 }
 
-# Compares one finished file at a time with its .sha256, on another thread
+# Runs one of Verify.ps1's functions on a thread of its own. What it shares tells how far it is, and Stop ends it.
+function Start-Verify([string]$Code, [object[]]$Arguments) {
+    $shared = [hashtable]::Synchronized(@{ Stop = $false; Read = [long]0; Size = [long]0; Now = ''; Total = 0; Others = 0; Items = [Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList)) })
+    $ps = [PowerShell]::Create()
+    [void]$ps.AddScript("param(`$Verify, `$Shared, `$A, `$B)`n`$ErrorActionPreference = 'Stop'`n. `$Verify`n$Code").AddArgument($Verify).AddArgument($shared)
+    foreach ($a in $Arguments) { [void]$ps.AddArgument($a) }
+    @{ Shell = $ps; Shared = $shared; Wait = $ps.BeginInvoke() }
+}
+
+# Checks one finished file at a time against the checksum and signature files beside it
 function Step-Hash {
     if ($script:Hash) {
-        if (-not $script:Hash.Wait.IsCompleted) { return }
-        $i = $script:Hash.Item
-        $actual = ''
-        try { $actual = "$($script:Hash.Shell.EndInvoke($script:Hash.Wait))" } catch { }
-        if (-not $actual) { $i.Note = 'SHA-256 could not be checked' }
-        elseif ($actual -eq $script:Hash.Expected) { $i.Note = 'SHA-256 matches' }
-        else { $i.Status = 'Failed'; $i.Note = 'SHA-256 does not match. Delete the file, then retry.' }
+        $i = $script:Hash.Item; $s = $script:Hash.Shared
+        if (-not $script:Hash.Wait.IsCompleted) { $i.Note = 'Checking' + $(if ($s.Size) { " $([int][Math]::Floor(100 * $s.Read / $s.Size))%" }); return }
+        try {
+            $r = @($script:Hash.Shell.EndInvoke($script:Hash.Wait))[0]
+            $i.Note = $r.text
+            if ($r.state -eq 'bad') { $i.Status = 'Failed'; $i.Note += '. Delete the file, then retry.' }
+        } catch { $i.Note = 'Could not be checked' }
         $script:Hash.Shell.Dispose(); $script:Hash = $null
     }
     foreach ($i in $script:Queue) {
         if ($i.Status -ne 'Done' -or $i.Checked) { continue }
         $i.Checked = $true
-        $want = Get-ExpectedHash $i
-        if (-not $want) { continue }
-        $ps = [PowerShell]::Create()
-        [void]$ps.AddScript('param($p) (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash').AddArgument((Join-Path $i.Folder $i.Name))
-        $i.Note = 'Checking SHA-256'
-        $script:Hash = @{ Shell = $ps; Item = $i; Expected = $want; Wait = $ps.BeginInvoke() }
+        if (-not (Test-HasProof $i.Folder $i.Name)) { continue }
+        $i.Note = 'Checking'
+        $script:Hash = Start-Verify 'Test-Download $A $B $Shared' @($i.Folder, $i.Name)
+        $script:Hash.Item = $i
         return
     }
+}
+
+# Checking a folder, on the Check files page: one at a time
+function Test-FolderBusy { [bool]($script:Folder -and -not $script:Folder.Wait.IsCompleted) }
+function Start-FolderCheck([string]$Text, [bool]$Deep) {
+    Assert-NotInstalling
+    if (Test-FolderBusy) { Stop-Input 'A folder is being checked already.' }
+    $dir = Get-Folder $Text
+    if (-not (Test-Path -LiteralPath $dir -PathType Container)) { Stop-Input 'That folder does not exist, or you have no access to it.' }
+    if ($script:Folder) { $script:Folder.Shell.Dispose() }
+    $script:Folder = Start-Verify 'Test-Folder $A $B $Shared' @($dir, $Deep)
+    $script:Folder.Path = $dir
+}
+function Get-FolderView {
+    if (-not $script:Folder) { return [ordered]@{ busy = $false; folder = ''; items = @() } }
+    $s = $script:Folder.Shared; $busy = Test-FolderBusy; $why = ''
+    if (-not $busy -and $script:Folder.Shell.InvocationStateInfo.State -eq 'Failed') { $why = $script:Folder.Shell.InvocationStateInfo.Reason.Message }
+    [ordered]@{ busy = $busy; folder = $script:Folder.Path; total = $s.Total; others = $s.Others; now = $s.Now; read = $s.Read; size = $s.Size; stopped = $s.Stop; error = $why; items = @($s.Items.ToArray()) }
 }
 
 function Step-Queue {
@@ -238,7 +266,7 @@ function Step-Queue {
         try { Start-LinkItem $i $i.Folder $null } catch { $i.Status = 'Failed'; $i.Note = $_.Exception.Message }
         if ($i.Status -eq 'Downloading') { $running++ }
     }
-    # A .sha256 may come after its file, so checking waits for the downloads
+    # What a file is checked against may come after it, so checking waits for the downloads
     if (-not @($script:Queue | Where-Object { Test-Active $_ }).Count) { Step-Hash }
 }
 
@@ -314,9 +342,13 @@ function Invoke-Request($Ctx) {
             'POST /api/update/install' {
                 Assert-NotInstalling
                 if (@($script:Queue | Where-Object { Test-Active $_ }).Count) { Stop-Input 'Downloads are still running. Stop them or let them finish, then update.' }
+                if ($script:Hash -or (Test-FolderBusy)) { Stop-Input 'Files are still being checked. Wait for it, or stop it, then update.' }
                 Start-Waiting $Ctx 'install' $InstallCode @($Updater, $UpdateApi, $AppRoot, [string]$body.sha); $later = $true
             }
             'POST /api/restart' { Assert-NotInstalling; $script:Restart = $true; $script:Running = $false; Send-Json $res 200 @{ pid = $PID } }
+            'POST /api/verify' { Start-FolderCheck ([string]$body.folder) ([bool]$body.deep); Send-Json $res 200 (Get-FolderView) }
+            'GET /api/verify' { Send-Json $res 200 (Get-FolderView) }
+            'POST /api/verify/stop' { if (Test-FolderBusy) { $script:Folder.Shared.Stop = $true }; Send-Json $res 200 (Get-FolderView) }
             'POST /api/shutdown' { Assert-NotInstalling; $script:Running = $false; Send-Json $res 200 @{ ok = $true } }
             default { Send-Json $res 404 @{ error = "No such endpoint: $($req.HttpMethod) $path" } }
         }
@@ -346,7 +378,7 @@ try {
             Step-Queue; Step-Waiting
             if (Test-Waiting 'install') { continue }
             $active = @($script:Queue | Where-Object { Test-Active $_ }).Count
-            if ($IdleMinutes -gt 0 -and -not $active -and ((Get-Date) - $script:LastSeen).TotalMinutes -ge $IdleMinutes) { $script:Running = $false; break }
+            if ($IdleMinutes -gt 0 -and -not $active -and -not $script:Hash -and -not (Test-FolderBusy) -and ((Get-Date) - $script:LastSeen).TotalMinutes -ge $IdleMinutes) { $script:Running = $false; break }
             if ($script:LeftAt -and ((Get-Date) - $script:LeftAt).TotalSeconds -ge $CloseSeconds) { $script:Running = $false; break }
         }
         if (-not $script:Running) { break }

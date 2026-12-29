@@ -118,6 +118,11 @@ try {
   await js(`document.querySelector('#types input[value=iso]').click()`);
   await tick('admin'); await shot('grab.png');
 
+  await tick('good.iso');
+  check('files to check it with are offered', await js(`!$('withBox').classList.contains('hidden') && $('download').textContent`) === 'Download 2 files', await js(`$('download').textContent`));
+  await shot('with.png'); await click('with');
+  check('and can be left out', await js(`$('download').textContent`) === 'Download 1 file');
+  await click('with');
   await type('folder', 'downloads'); await tick('one.pdf'); await click('download');
   check('a folder that is not a full path is refused', await until(`$('bannerText').textContent.includes('full folder path')`));
   await type('folder', out); await tick('one.pdf');
@@ -148,14 +153,27 @@ try {
   check('same name from another address', fs.readFileSync(path.join(out, 'one (2).pdf'), 'utf8').startsWith('other'));
   check('names that differ in capitals only', fs.readFileSync(path.join(out, 'Case.zip'), 'utf8') === 'upper' && fs.readFileSync(path.join(out, 'case (2).zip'), 'utf8') === 'lower');
   check('empty file', fs.statSync(path.join(out, 'empty.txt')).size === 0);
-  check('right checksum', q['good.iso'] === 'Done: SHA-256 matches', q['good.iso']);
+  check('right checksum', q['good.iso'] === 'Done: SHA-256 matches, not signed', q['good.iso']);
   check('wrong checksum', q['bad.iso'].startsWith('Failed: SHA-256 does not match'), q['bad.iso']);
   check('missing file', q['missing.pdf'].startsWith('Failed') && q['missing.pdf'].includes('404'), q['missing.pdf']);
   check('a web page instead of the file', q['login.docx'].startsWith('Failed: Got a web page'), q['login.docx']);
   check('no part files are left', !fs.readdirSync(out).some((f) => f.startsWith('slurp_')), fs.readdirSync(out).join());
   const bad = await js(`api('POST','/api/download',{folder:${JSON.stringify(out)},items:[{url:'${base}/files/one.pdf',name:'..\\\\evil.txt'}]}).then(()=>'taken',e=>e.message)`);
   check('a name cannot leave the folder', bad.includes('file name') && !fs.existsSync(path.join(tmp, 'evil.txt')), bad);
-  await click('clear');
+  // Checking a folder. good, bad and evil.iso have a checksum file; signed.bin has a signature that isn't one.
+  fs.writeFileSync(path.join(out, 'signed.bin'), 'x'); fs.writeFileSync(path.join(out, 'signed.bin.rsig'), 'junk'); fs.writeFileSync(path.join(out, 'signed.bin.rcerts'), 'junk');
+  await js(`location.hash='check'`);
+  check('the folder downloads go to is filled in', await js(`$('checkFolder').value`) === out, await js(`$('checkFolder').value`));
+  await type('checkFolder', path.join(out, 'nowhere')); await click('checkGo');
+  check('a folder that is not there is explained', await until(`$('bannerText').textContent.includes('does not exist')`));
+  await type('checkFolder', out); await click('checkGo');
+  check('a folder is checked', await until(`$('checkSummary').textContent.startsWith('3 checked: 1 failed, 2 partial')`), await js(`$('checkSummary').textContent`));
+  const found = await jsObj(`[...document.querySelectorAll('.found')].map(x=>x.querySelector('b').textContent+': '+x.querySelector('.st').textContent)`);
+  check('failed files come first', /^bad.iso: .*Failed/.test(found[0]) && found.length === 3, found.join());
+  await js(`document.querySelector('.found summary').click()`); await shot('check.png');
+  check('details say why', (await js(`document.querySelector('.found[open] ul').textContent`)).includes('expected 0000'));
+
+  await js(`location.hash='downloads'`); await click('clear');
   check('clear', await until(`state.queue.items.length===0`));
 
   await js(`location.hash='settings'`); await js(`document.querySelector('input[name=theme][value=dark]').click()`); await js(`document.querySelector('input[value=midnight]').click()`);

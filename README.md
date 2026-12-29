@@ -25,12 +25,27 @@ when you close it. It updates itself from this page after that (see Updates). It
 Links missing? Some pages build them with JavaScript or need a sign-in. Open the page in your browser, press Ctrl+A
 then Ctrl+C, and choose **Paste copied page**. Files that need a sign-in themselves can't be downloaded this way.
 
+## Checking files
+
+Downloads are checked when they finish, if the page also had something to check them with. Slurp offers to get those files too.
+**Check files** does the same for a folder you already have; it only reads.
+
+- **Checksum**: `name.sha256`, `.sha384`, `.sha512`, `.sha1` or `.md5`. Shows that the file is whole.
+- **Signature**: `name.rsig` with the certificate `name.rcerts`, and the timestamp `name.rsig.tsr` if there is one. Shows who made it.
+
+| | |
+|---|---|
+| **Passed** | signed, and Windows confirms who by. If the certificate expired since, a trusted timestamp has to show it was signed in time |
+| **Partial** | whole, but not signed, or signed by someone Windows can't confirm. The details say which |
+| **Failed** | the file is not the one the checksum or signature is of |
+
+Windows may ask the certificate's maker online for a missing certificate or whether one was withdrawn. No OpenSSL needed.
+
 ## Good to know
 
 - Stopped or closed halfway? Download the same link to the same folder again and it goes on where it stopped, if the
   website allows that. Until then the folder holds an `slurp_....part` file.
 - A file whose name is already in the folder is not downloaded again, even if the website has a newer one.
-- If you also download `name.sha256`, the file `name` is checked against it.
 - The app runs on Windows PowerShell. A PC where IT blocks scripts will block it too.
 
 ## Updates
@@ -51,7 +66,9 @@ available**, or **Check for updates** when it is not known. Nothing is installed
 | `Start.cmd`, `Start.ps1`, `app\Launch.ps1` | start the app |
 | `app\Server.ps1` | the local server, only reachable from this PC |
 | `app\ui\` | the page; `palettes.css` is the same file as in Lab Configurator |
+| `app\Verify.ps1` | checks checksums and signatures |
 | `app\Updater.ps1` | finds and installs updates |
 | `app\Slurp.ps1` | finds links and downloads (used by the app). Also runs by itself, as a plain window that can sign in with a token or your Windows login |
 | `Slurp.lnk`, `tools\New-Shortcut.ps1` | the shortcut, and what made it |
 | `tests\test.mjs` | clicks through the real app: `node tests\test.mjs` |
+| `tests\Test-Verify.ps1` | checks made-up signed files |
