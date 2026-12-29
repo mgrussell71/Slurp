@@ -1,6 +1,6 @@
 // Check files: a folder's checksums and signatures. The server does it (Verify.ps1); this asks how far it is.
 'use strict';
-const VERDICT = { ok: ['ok', '\u2713', 'Passed', 2], part: ['warn', '!', 'Partial', 1], bad: ['bad', '\u2715', 'Failed', 0], '': ['', '\u00b7', '', 3] };
+const VERDICT = { ok: ['ok', '\u2713', 'Passed', 2], sum: ['', '\u2713', 'Checksum OK', 3], part: ['warn', '!', 'Not confirmed', 1], bad: ['bad', '\u2715', 'Failed', 0], none: ['', '\u2013', 'Not here', 4], '': ['', '\u00b7', '', 5] };
 let checkTimer = 0, checkDrawn = '';
 
 const verdict = (s, word) => el('span', { class: `st ${VERDICT[s][0]}` }, el('i', { 'aria-hidden': 'true' }, VERDICT[s][1]), word ? el('span', {}, VERDICT[s][2]) : null);
@@ -12,19 +12,22 @@ function setCheck(v) {
   show('checkBox', !!v.folder);
   $('checkGo').disabled = v.busy; $('checkStop').disabled = !v.busy;
   const n = (s) => v.items.filter((i) => i.state === s).length;
-  const counts = [['bad', 'failed'], ['ok', 'passed'], ['part', 'partial']].filter(([s]) => n(s)).map(([s, w]) => `${n(s)} ${w}`).join(', ');
-  const others = v.others ? ` ${plural(v.others, 'other file')} ${v.others === 1 ? 'has' : 'have'} nothing to check ${v.others === 1 ? 'it' : 'them'} with.` : '';
+  const counts = [['bad', 'failed'], ['ok', 'passed'], ['sum', 'checksum OK'], ['part', 'not confirmed']].filter(([s]) => n(s)).map(([s, w]) => `${n(s)} ${w}`).join(', ');
+  const done = v.items.length - n('none');
+  const others = (n('none') ? ` ${n('none')} not in this folder.` : '') + (v.others ? ` ${v.others} skipped.` : '');
   $('checkSummary').textContent = v.busy ? (v.total ? `Checking ${Math.min(v.items.length + 1, v.total)} of ${v.total}: ${v.now}` : 'Looking for files')
     : v.error ? `The check failed: ${v.error}`
-    : !v.folder ? '' : v.items.length ? `${v.stopped ? 'Stopped. ' : ''}${v.items.length} checked: ${counts}.${others}`
+    : !v.folder ? '' : v.items.length ? `${v.stopped ? 'Stopped. ' : ''}${done} checked${counts ? `: ${counts}` : ''}.${others}`
     : v.stopped ? 'Stopped.' : `Nothing here has a checksum or signature file.${others}`;
   show('checkBar', v.busy && v.size > 0); if (v.size) $('checkBar').value = 100 * v.read / v.size;
   // Only when a file is added, so an opened one stays open
-  const key = JSON.stringify([v.folder, v.items]);
+  const key = JSON.stringify([v.folder, v.items, v.busy]);
   if (key !== checkDrawn) {
     const open = new Set([...document.querySelectorAll('.found[open] b')].map((b) => b.textContent));
     checkDrawn = key;
-    $('checkList').replaceChildren(...[...v.items].sort((a, b) => VERDICT[a.state][3] - VERDICT[b.state][3]).map((i) => foundRow(i, open.has(i.name))));
+    $('checkList').replaceChildren(...[...v.items].sort((a, b) => VERDICT[a.state][3] - VERDICT[b.state][3]).map((i) => foundRow(i, open.has(i.name))),
+      ...(!v.busy && v.others ? [el('details', { class: 'found' }, el('summary', {}, el('span', { class: 'what' }, el('b', {}, `Skipped: ${plural(v.others, 'other file')}`), el('div', { class: 'muted small' }, 'No checksum or signature came with them'))),
+        el('ul', {}, v.rest.map((x) => el('li', {}, x)), v.others > v.rest.length ? el('li', {}, `and ${v.others - v.rest.length} more`) : null))] : []));
   }
   if (!v.busy) huntKeys(v.items);
   clearTimeout(checkTimer);

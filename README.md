@@ -41,7 +41,9 @@ Downloads are checked when they finish, if the page also had something to check 
 | | |
 |---|---|
 | **Passed** | signed, and Windows confirms who by, or it was signed with a PGP key you added. If the certificate expired since, a trusted timestamp has to show it was signed in time |
-| **Partial** | whole, but not signed, or signed by someone neither Windows nor your PGP keys can confirm. The details say which |
+| **Checksum OK** | whole, but nothing came with it that shows who made it |
+| **Not confirmed** | something is signed or listed, but Slurp could not settle it, such as a signer neither Windows nor your PGP keys can confirm. The details say what |
+| **Not here** | its checksum or signature is in the folder, but the file itself isn't |
 | **Failed** | the file is not the one the checksum or signature is of |
 
 Windows may ask the certificate's maker online for a missing certificate or whether one was withdrawn. No OpenSSL needed.

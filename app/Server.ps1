@@ -206,7 +206,7 @@ function Add-Downloads([string]$Folder, $Wanted) {
 
 # Runs one of Verify.ps1's functions on a thread of its own. What it shares tells how far it is, and Stop ends it.
 function Start-Verify([string]$Code, [object[]]$Arguments) {
-    $shared = [hashtable]::Synchronized(@{ Stop = $false; Read = [long]0; Size = [long]0; Now = ''; Total = 0; Others = 0; Items = [Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList)) })
+    $shared = [hashtable]::Synchronized(@{ Stop = $false; Read = [long]0; Size = [long]0; Now = ''; Total = 0; Others = 0; Rest = @(); Items = [Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList)) })
     $ps = [PowerShell]::Create()
     [void]$ps.AddScript("param(`$Verify, `$Shared, `$A, `$B)`n`$ErrorActionPreference = 'Stop'`n. `$Verify`n$Code").AddArgument($Verify).AddArgument($shared)
     foreach ($a in $Arguments) { [void]$ps.AddArgument($a) }
@@ -251,7 +251,7 @@ function Get-FolderView {
     if (-not $script:Folder) { return [ordered]@{ busy = $false; folder = ''; items = @() } }
     $s = $script:Folder.Shared; $busy = Test-FolderBusy; $why = ''
     if (-not $busy -and $script:Folder.Shell.InvocationStateInfo.State -eq 'Failed') { $why = $script:Folder.Shell.InvocationStateInfo.Reason.Message }
-    [ordered]@{ busy = $busy; folder = $script:Folder.Path; total = $s.Total; others = $s.Others; now = $s.Now; read = $s.Read; size = $s.Size; stopped = $s.Stop; error = $why; items = @($s.Items.ToArray()) }
+    [ordered]@{ busy = $busy; folder = $script:Folder.Path; total = $s.Total; others = $s.Others; rest = @($s.Rest); now = $s.Now; read = $s.Read; size = $s.Size; stopped = $s.Stop; error = $why; items = @($s.Items.ToArray()) }
 }
 
 function Step-Queue {

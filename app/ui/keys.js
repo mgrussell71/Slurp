@@ -11,7 +11,7 @@ function setKeys({ keys }) {
   added = keys; drawHunt();
   show('keyNone', !keys.length);
   $('keyList').replaceChildren(...keys.map((k) => keyRow(k, el('button', { class: 'small', 'aria-label': `Remove ${k.name}`, onclick: guard(async () => {
-    if (confirm(`Remove the key of ${k.name}? Files signed with it will show as Partial.`)) setKeys(await api('POST', '/api/keys/remove', { print: k.print }));
+    if (confirm(`Remove the key of ${k.name}? Files signed with it will no longer pass.`)) setKeys(await api('POST', '/api/keys/remove', { print: k.print }));
   }) }, 'Remove'))));
 }
 function closeKey() { keyText = ''; show('keyConfirm', false); $('keyNew').replaceChildren(); }

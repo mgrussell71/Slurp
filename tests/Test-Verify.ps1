@@ -55,7 +55,7 @@ try {
         $r = @(Read-SumText $x[0] 'sha256'); Check "layout: $($x[0] -replace 'a{64}', '<hash>' -replace '\s+$')" ($r.Count -eq 1 -and $r[0].hash -eq $h -and $r[0].name -eq $x[1]) $r
     }
     Check 'text without a hash' (@(Read-SumText "<html>nothing $h$h</html>" 'sha256').Count -eq 0)
-    foreach ($k in 'sha256', 'sha384', 'sha512', 'sha1', 'md5') { $f = New-File "$k.bin"; [IO.File]::WriteAllText("$f.$k", "$(Get-Sha $f $k)  $k.bin"); $r = Run "$k.bin"; Check "$k matches" ($r.state -eq 'part' -and $r.text -eq "$($SumKinds[$k][0]) matches, not signed") $r }
+    foreach ($k in 'sha256', 'sha384', 'sha512', 'sha1', 'md5') { $f = New-File "$k.bin"; [IO.File]::WriteAllText("$f.$k", "$(Get-Sha $f $k)  $k.bin"); $r = Run "$k.bin"; Check "$k matches" ($r.state -eq 'sum' -and $r.text -eq "$($SumKinds[$k][0]) matches. No signature came with it") $r }
     $f = New-File 'wrong.bin'; [IO.File]::WriteAllText("$f.sha512", 'b' * 128); $r = Run 'wrong.bin'; Check 'a wrong checksum fails' ($r.state -eq 'bad' -and $r.text -eq 'SHA-512 does not match') $r
     $f = New-File 'odd.bin'; [IO.File]::WriteAllText("$f.sha256", 'hello'); $r = Run 'odd.bin'; Check 'an unreadable checksum file is not a pass' ($r.state -eq 'part' -and $r.text -match 'could not be read') $r
     $f = New-File 'renamed.bin'; [IO.File]::WriteAllText("$f.sha256", "$(Get-Sha $f)  original.bin"); $r = Run 'renamed.bin'; Check 'a renamed file' ($r.text -match '^SHA-256 matches') $r
@@ -99,7 +99,7 @@ try {
     $r = New-Ova 'twice.ova' $null { $names += 'a.ovf' }; Check 'the same name twice is not a pass' ($r.state -eq 'part') $r
     $r = New-Ova 'web.ova' $null $null $wk $web; Check 'an appliance signed with a website certificate is not a pass' ($r.state -eq 'part' -and $r.text -match 'not meant for') $r
     $r = New-Ova 'plain.ova' $null { $names = 'a.ovf', 'a.mf', 'a-disk1.vmdk' }; Check 'an unsigned appliance has nothing to check' (-not (Test-HasProof $t 'plain.ova') -and (Test-HasProof $t 'good.ova.signed'))
-    [IO.File]::WriteAllText("$t\plain.ova.sha256", (Get-Sha "$t\plain.ova")); $r = Run 'plain.ova'; Check 'nor is it called signed' ($r.text -eq 'SHA-256 matches, not signed') $r
+    [IO.File]::WriteAllText("$t\plain.ova.sha256", (Get-Sha "$t\plain.ova")); $r = Run 'plain.ova'; Check 'nor is it called signed' ($r.text -eq 'SHA-256 matches. No signature came with it') $r
 
     # OneFS packages, signed at their end
     function New-Isi([string]$Name, [scriptblock]$Before, [switch]$NoStamp) {
@@ -119,8 +119,9 @@ try {
     $r = New-Isi 'changed.isi' { $b[4194350] = 1 }; Check 'a changed package fails' ($r.state -eq 'bad' -and $r.text -match 'changed after it was signed') $r
     $r = New-Isi 'list.isi' { $list[100] = 1 }; Check 'a package with a changed list fails' ($r.state -eq 'bad') $r
     $r = New-Isi 'extra.isi' { $extra = [byte[]](1, 2, 3) }; Check 'a package with something added is not a pass' ($r.state -eq 'part') $r
-    Compress-Archive -LiteralPath "$t\good.ova.signed" "$t\holds.zip"; [IO.File]::WriteAllText("$t\holds.zip.sha256", (Get-Sha "$t\holds.zip")); $r = Run 'holds.zip'; Check 'a zip with an appliance says so' (($r.details | ConvertTo-Json) -match 'good.ova.signed, which may be signed itself') $r
+    Compress-Archive -LiteralPath "$t\good.ova.signed" "$t\holds.zip"; [IO.File]::WriteAllText("$t\holds.zip.sha256", (Get-Sha "$t\holds.zip")); $r = Run 'holds.zip'; Check 'a zip with an appliance says so' (($r.details | ConvertTo-Json) -match 'good.ova.signed: that may be signed') $r
 
+    [IO.File]::WriteAllText("$t\gone.bin.sha256", '0' * 64); $r = Run 'gone.bin'; Check 'a file that is not there is not a warning' ($r.state -eq 'none') $r; Remove-Item "$t\gone.bin.sha256"
     # PGP, with keys made by gpg
     function Gpg { $ErrorActionPreference = 'Continue'; & $gpg --homedir $gpgHome --batch --yes --quiet --pinentry-mode loopback --passphrase '' @args 2>&1 | Where-Object { $_ -is [string] } }
     $gpg = Join-Path (Split-Path $OpenSsl) 'gpg.exe'; [void][IO.Directory]::CreateDirectory("$t\gpg"); $gpgHome = '/' + $c.Substring(0, 1).ToLower() + $c.Substring(2) + '/gpg'
@@ -172,7 +173,7 @@ try {
     Check 'a folder: each file once, none of what goes with them' ($n -contains 'vendor.tgz' -and $n -contains 'good.ova.signed' -and $n -contains 'pgp.tgz' -and @($n | Select-Object -Unique).Count -eq $n.Count -and -not ($n -match 'rsig|sha256$|deep') -and $sh.Total -eq $n.Count) $n
     $sh = @{ Stop = $false; Items = New-Object Collections.ArrayList }; Test-Folder "$t\" $true $sh
     $d = @($sh.Items | Where-Object { $_.name -like 'deep\*' })
-    Check 'with subfolders, a list of several files' (($d | Where-Object { $_.name -eq 'deep\in.bin' }).text -eq 'SHA-256 matches, not signed' -and ($d | Where-Object { $_.name -eq 'deep\gone.bin' }).text -match 'not here' -and -not ($d.name -match 'outside')) $d
+    Check 'with subfolders, a list of several files' (($d | Where-Object { $_.name -eq 'deep\in.bin' }).text -eq 'SHA-256 matches. No signature came with it' -and ($d | Where-Object { $_.name -eq 'deep\gone.bin' }).text -match '^Only its' -and -not ($d.name -match 'outside')) $d
 }
 catch { $failed++; "FAIL $($_.Exception.Message) $($_.ScriptStackTrace)" }
 finally { Remove-Item -LiteralPath $t -Recurse -Force -ErrorAction SilentlyContinue }

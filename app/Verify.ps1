@@ -258,7 +258,8 @@ function Read-Timestamp([byte[]]$data, [byte[]]$Covered) {
 
 # ---------------------------------------------------------------- one file
 
-# Sums: from Read-SumFile. Answers { name, state, text, details }: ok (signed by someone Windows trusts), part, or bad.
+# Sums: from Read-SumFile. Answers { name, state, text, details }: ok (signed, and it is known who by), sum (whole, not signed),
+# part (something could not be confirmed), bad, or none (the file is not here).
 # details: [{ state, text }], everything that was looked at.
 function Test-Package([string]$Dir, [string]$Name, $Sums, $Shared) {
     $path = Join-Path $Dir $Name
@@ -266,7 +267,10 @@ function Test-Package([string]$Dir, [string]$Name, $Sums, $Shared) {
     $say = { param($State, $Text) [void]$details.Add([ordered]@{ state = $State; text = $Text }) }
     $missing = ''    # the PGP key that would settle it
     $answer = { param($State, $Text) [ordered]@{ name = $Name; state = $State; text = $Text; details = @($details); pgpKey = $missing } }
-    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return (& $answer 'part' 'The file itself is not here') }
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+        & $say '' 'Download the file into this folder, then check again'
+        return (& $answer 'none' 'Only its checksum or signature is in this folder')
+    }
 
     # The signature and its certificate first: they say which hashes are needed
     $sigPath = "$path.rsig"; $certPath = "$path.rcerts"
@@ -370,7 +374,7 @@ function Test-Package([string]$Dir, [string]$Name, $Sums, $Shared) {
                 Add-Type -AssemblyName System.IO.Compression.FileSystem
                 $zip = [IO.Compression.ZipFile]::OpenRead($path)
                 try { $in = @($zip.Entries | Where-Object { $_.FullName -match $Inner } | ForEach-Object { $_.FullName }) } finally { $zip.Dispose() }
-                if ($in.Count) { & $say 'part' "It holds $($in -join ', '), which may be signed itself: unzip it and check again" }
+                if ($in.Count) { & $say '' "To see who made it, unzip it and check $($in -join ', '): that may be signed" }
             } catch { }
         }
     }
@@ -386,7 +390,7 @@ function Test-Package([string]$Dir, [string]$Name, $Sums, $Shared) {
     if ($hasSig) { return (& $answer 'part' "$start. The signature was not checked: $doubt") }
     if ($pgp) { return (& $answer 'part' "$start. It has a PGP signature, but $pgpWhy") }
     if (-not $matched.Count) { return (& $answer 'part' 'The checksum file could not be read') }
-    & $answer 'part' $(if ($isPgp) { "$sumText. This is the signature of $of" } else { "$sumText, not signed" })
+    & $answer 'sum' $(if ($isPgp) { "$sumText. This is the signature of $of" } else { "$sumText. No signature came with it" })
 }
 
 # ---------------------------------------------------------------- a download, a folder
@@ -426,8 +430,9 @@ function Test-Folder([string]$Folder, [bool]$Deep, $Shared) {
         }
     }
     $Shared.Total = $work.Count
-    $Shared.Others = @($files | Where-Object { $_.Name -notmatch $side -and -not $work.Contains($_.FullName) }).Count
     $root = $Folder.TrimEnd('\')
+    $rest = @($files | Where-Object { $_.Name -notmatch $side -and -not $work.Contains($_.FullName) } | ForEach-Object { $_.FullName.Substring($root.Length).TrimStart('\') })
+    $Shared.Others = $rest.Count; $Shared.Rest = @($rest | Sort-Object | Select-Object -First 200)
     foreach ($w in $work.Values) {
         if ($Shared.Stop) { return }
         $shown = (Join-Path $w.Dir $w.Name).Substring($root.Length).TrimStart('\')

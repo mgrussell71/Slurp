@@ -155,7 +155,7 @@ try {
   check('same name from another address', fs.readFileSync(path.join(out, 'one (2).pdf'), 'utf8').startsWith('other'));
   check('names that differ in capitals only', fs.readFileSync(path.join(out, 'Case.zip'), 'utf8') === 'upper' && fs.readFileSync(path.join(out, 'case (2).zip'), 'utf8') === 'lower');
   check('empty file', fs.statSync(path.join(out, 'empty.txt')).size === 0);
-  check('right checksum', q['good.iso'] === 'Done: SHA-256 matches, not signed', q['good.iso']);
+  check('right checksum', q['good.iso'] === 'Done: SHA-256 matches. No signature came with it', q['good.iso']);
   check('wrong checksum', q['bad.iso'].startsWith('Failed: SHA-256 does not match'), q['bad.iso']);
   check('missing file', q['missing.pdf'].startsWith('Failed') && q['missing.pdf'].includes('404'), q['missing.pdf']);
   check('a web page instead of the file', q['login.docx'].startsWith('Failed: Got a web page'), q['login.docx']);
@@ -168,10 +168,12 @@ try {
   check('the folder downloads go to is filled in', await js(`$('checkFolder').value`) === out, await js(`$('checkFolder').value`));
   await type('checkFolder', path.join(out, 'nowhere')); await click('checkGo');
   check('a folder that is not there is explained', await until(`$('bannerText').textContent.includes('does not exist')`));
+  fs.writeFileSync(path.join(out, 'gone.iso.sha256'), '0'.repeat(64));
   await type('checkFolder', out); await click('checkGo');
-  check('a folder is checked', await until(`$('checkSummary').textContent.startsWith('3 checked: 1 failed, 2 partial')`), await js(`$('checkSummary').textContent`));
-  const found = await jsObj(`[...document.querySelectorAll('.found')].map(x=>x.querySelector('b').textContent+': '+x.querySelector('.st').textContent)`);
-  check('failed files come first', /^bad.iso: .*Failed/.test(found[0]) && found.length === 3, found.join());
+  check('a folder is checked', await until(`/^3 checked: 1 failed, 1 checksum OK, 1 not confirmed\\. 1 not in this folder\\. \\d+ skipped/.test($('checkSummary').textContent)`), await js(`$('checkSummary').textContent`));
+  const found = await jsObj(`[...document.querySelectorAll('.found')].map(x=>x.querySelector('b').textContent+': '+(x.querySelector('.st')?.textContent||''))`);
+  check('failed files come first', /^bad.iso: .*Failed/.test(found[0]) && found.length === 5 && /^gone.iso: .*Not here/.test(found[3]) && /^Skipped/.test(found[4]), found.join());
+  check('skipped files are named', (await js(`[...document.querySelectorAll('.found')].at(-1).textContent`)).includes('one.pdf'));
   await js(`document.querySelector('.found summary').click()`); await shot('check.png');
   check('details say why', (await js(`document.querySelector('.found[open] ul').textContent`)).includes('expected 0000'));
 
@@ -193,9 +195,9 @@ try {
   // PGP keys
   let got = '';
   const keyFile = exampleKey, setText = (t) => js(`$('keyText').value=${JSON.stringify(t)}`);
-  const pgpFile = path.join(out, 'pgp.bin'), result = async () => { await js(`(location.hash='check',$('checkSummary').textContent='')`); await click('checkGo'); await until(`!$('checkGo').disabled && $('checkSummary').textContent.includes('checked')`); return (await jsObj(`[...document.querySelectorAll('.found')].map(x=>x.querySelector('b').textContent+': '+x.querySelector('.st').textContent+x.querySelector('.muted').textContent)`)).find((x) => x.startsWith('pgp.bin')); };
+  const pgpFile = path.join(out, 'pgp.bin'), result = async () => { await js(`(location.hash='check',$('checkSummary').textContent='')`); await click('checkGo'); await until(`!$('checkGo').disabled && $('checkSummary').textContent.includes('checked')`); return (await jsObj(`[...document.querySelectorAll('.found')].map(x=>x.querySelector('b').textContent+': '+(x.querySelector('.st')?.textContent||'')+x.querySelector('.muted').textContent)`)).find((x) => x.startsWith('pgp.bin')); };
   fs.writeFileSync(pgpFile, 'signed by the example key'); fs.copyFileSync(path.join(source, 'tests/example-signature.asc'), pgpFile + '.asc');
-  check('without its key, a PGP signature is Partial', /Partial.*PGP keys in Settings/.test(got = await result()), got);
+  check('without its key, a PGP signature is not confirmed', /Not confirmed.*PGP keys in Settings/.test(got = await result()), got);
   check('the missing key is looked for', await until(`$('keyHunt').textContent.includes('Found on 127.0.0.1: Example Vendor')`), await js(`$('keyHunt').textContent`)); await shot('hunt.png');
   await js(`$('keyHunt').querySelector('button').click()`);
   check('and shown, not added', await js(`location.hash==='#settings' && !$('keyConfirm').classList.contains('hidden') && $('keyFrom').textContent.includes('127.0.0.1')`) && !fs.existsSync(path.join(root, 'keys')));
