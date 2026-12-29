@@ -34,12 +34,14 @@ Downloads are checked when they finish, if the page also had something to check 
 - **Signature**: `name.rsig` with the certificate `name.rcerts`, and the timestamp `name.rsig.tsr` if there is one. Shows who made it.
 - **Signed appliance**: an `.ova` (or `.ova.signed`) that holds its own signature.
 - **OneFS package**: an `.isi`, which ends with its own signature and timestamp.
-- **PGP signature** (`.asc`, `.asc.signed`): shown, but not checked. That needs the signer's PGP key.
+- **PGP signature** (`.asc`, `.asc.signed`): needs the signer's public key. Slurp comes with none: a missing one is
+  looked for on public key servers (only its fingerprint is sent), or import it in **Settings > PGP keys**. It counts once you confirm it. Compare the key's
+  fingerprint with one from the signer before you trust it: anyone can put any name on a key. RSA keys only.
 
 | | |
 |---|---|
-| **Passed** | signed, and Windows confirms who by. If the certificate expired since, a trusted timestamp has to show it was signed in time |
-| **Partial** | whole, but not signed, or signed by someone Windows can't confirm. The details say which |
+| **Passed** | signed, and Windows confirms who by, or it was signed with a PGP key you added. If the certificate expired since, a trusted timestamp has to show it was signed in time |
+| **Partial** | whole, but not signed, or signed by someone neither Windows nor your PGP keys can confirm. The details say which |
 | **Failed** | the file is not the one the checksum or signature is of |
 
 Windows may ask the certificate's maker online for a missing certificate or whether one was withdrawn. No OpenSSL needed.
@@ -60,6 +62,7 @@ available**, or **Check for updates** when it is not known. Nothing is installed
 - Only `app\`, `Start.cmd`, `Start.ps1`, `Slurp.lnk`, `README.md` and `LICENSE` are replaced. The version you had is kept as a zip in `backups\` (the newest 5):
   to go back, close the app and unzip one over the folder.
 - A copy that was just downloaded as a zip doesn't know its version, so it offers an update once.
+- PGP keys you added are in `keys\`, and an update leaves them alone. Copy that folder to take them to another copy of Slurp.
 - From a command prompt: `Start.cmd -CheckUpdate` lists what's new, `Start.cmd -Update` installs it (`Start.ps1` takes the same).
 - A git checkout is never updated by the app: use `git pull`.
 
@@ -71,6 +74,7 @@ available**, or **Check for updates** when it is not known. Nothing is installed
 | `app\Server.ps1` | the local server, only reachable from this PC |
 | `app\ui\` | the page; `palettes.css` is the same file as in Lab Configurator |
 | `app\Verify.ps1` | checks checksums and signatures |
+| `app\Pgp.ps1` | reads PGP keys, finds them on key servers, and checks PGP signatures |
 | `app\Updater.ps1` | finds and installs updates |
 | `app\Slurp.ps1` | finds links and downloads (used by the app). Also runs by itself, as a plain window that can sign in with a token or your Windows login |
 | `Slurp.lnk`, `tools\New-Shortcut.ps1` | the shortcut, and what made it |

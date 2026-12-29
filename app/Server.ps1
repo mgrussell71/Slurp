@@ -349,6 +349,12 @@ function Invoke-Request($Ctx) {
             'POST /api/verify' { Start-FolderCheck ([string]$body.folder) ([bool]$body.deep); Send-Json $res 200 (Get-FolderView) }
             'GET /api/verify' { Send-Json $res 200 (Get-FolderView) }
             'POST /api/verify/stop' { if (Test-FolderBusy) { $script:Folder.Shared.Stop = $true }; Send-Json $res 200 (Get-FolderView) }
+            'GET /api/keys' { Send-Json $res 200 @{ keys = @(Get-KeyView (Get-SavedKeys)) } }
+            # read: shows what a text holds, so the person can confirm it before it is saved
+            'POST /api/keys/read' { try { $k = @(Read-PgpKeys ([string]$body.text)) } catch { Stop-Input $_.Exception.Message }; Send-Json $res 200 @{ keys = @(Get-KeyView $k) } }
+            'POST /api/keys' { Assert-NotInstalling; try { Save-PgpKeys ([string]$body.text) } catch { Stop-Input $_.Exception.Message }; Send-Json $res 200 @{ keys = @(Get-KeyView (Get-SavedKeys)) } }
+            'POST /api/keys/find' { Start-Waiting $Ctx 'key' 'param($Verify, $Id) $ErrorActionPreference = "Stop"; . $Verify; Find-PublicKey $Id' @($Verify, [string]$body.id); $later = $true }
+            'POST /api/keys/remove' { Remove-PgpKey ([string]$body.print); Send-Json $res 200 @{ keys = @(Get-KeyView (Get-SavedKeys)) } }
             'POST /api/shutdown' { Assert-NotInstalling; $script:Running = $false; Send-Json $res 200 @{ ok = $true } }
             default { Send-Json $res 404 @{ error = "No such endpoint: $($req.HttpMethod) $path" } }
         }

@@ -65,20 +65,35 @@
           <button type="button" id="checkStop" disabled>Stop</button>
         </form>
         <label class="ck"><input type="checkbox" id="checkDeep"> Include subfolders</label>
-        <p class="muted small">Looks for checksum files (.sha256, .sha384, .sha512, .sha1, .md5) and signatures (.rsig with .rcerts and .rsig.tsr) beside each file, and signatures inside .ova and .isi files. PGP signatures (.asc) are shown, not checked. Downloads are checked by themselves when they finish.</p>
+        <p class="muted small">Looks for checksum files (.sha256, .sha384, .sha512, .sha1, .md5) and signatures (.rsig with .rcerts and .rsig.tsr) beside each file, and signatures inside .ova and .isi files. PGP signatures (.asc) are checked with the keys you add in Settings; a missing one is looked for on public key servers, by its fingerprint. Downloads are checked by themselves when they finish.</p>
       </section>
-      <section id="checkBox" class="hidden"><h2>Results</h2><p id="checkSummary" role="status"></p><progress id="checkBar" class="hidden" max="100" aria-label="This file"></progress><div id="checkList" class="dl"></div></section>
+      <section id="checkBox" class="hidden"><h2>Results</h2><p id="checkSummary" role="status"></p><progress id="checkBar" class="hidden" max="100" aria-label="This file"></progress><div id="keyHunt"></div><div id="checkList" class="dl"></div></section>
     </div>
     <div class="pane hidden" id="p-settings">
       <div class="head"><div class="t"><h1>Settings</h1><p class="muted">Changes are saved as you make them.</p></div></div>
       <section><h2>Updates</h2><div id="updates"></div></section>
       <section><h2>Downloads</h2><div class="f"><label for="atOnce">Files at once</label><div><select id="atOnce"></select></div></div></section>
+      <section>
+        <h2>PGP keys</h2>
+        <p class="muted small">For files signed with PGP (.asc). Add the public key of whoever signed them. Keys stay in this copy of Slurp, on this PC.</p>
+        <div id="keyList" class="dl"></div>
+        <p id="keyNone" class="empty">No keys yet.</p>
+        <textarea id="keyText" rows="5" aria-label="PGP public key" placeholder="-----BEGIN PGP PUBLIC KEY BLOCK-----" spellcheck="false" autocomplete="off"></textarea>
+        <div class="row"><button class="strong" id="keyRead">Add key</button><button id="keyOpen">Open key file</button><input type="file" id="keyFile" class="hidden" accept=".asc,.txt,.key,.pub,.gpg,.pgp" aria-label="Key file"></div>
+        <form class="row" id="keyFind"><input id="keyId" class="grow" aria-label="Fingerprint" placeholder="Or its fingerprint, to look for it on public key servers" autocomplete="off" spellcheck="false"><button id="keySearch">Search</button></form>
+        <div id="keyConfirm" class="hidden" role="status">
+          <p><b>Do you trust this key?</b> Anyone can put any name on a key. <span id="keyFrom"></span> Compare the fingerprint with one you got from the signer some other way than with the download.</p>
+          <div id="keyNew" class="dl"></div>
+          <div class="row"><button class="change" id="keySave">Trust this key</button><button id="keyCancel">Cancel</button></div>
+        </div>
+      </section>
       <section><h2>Appearance</h2><div id="looks"></div></section>
     </div>
   </main>
 </div>
 <script src="app.js"></script>
 <script src="check.js"></script>
+<script src="keys.js"></script>
 <script src="update.js"></script>
 </body>
 </html>

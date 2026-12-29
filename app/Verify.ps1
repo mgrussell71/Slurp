@@ -5,7 +5,7 @@
 #   <file>.ova, <file>.ova.signed              an appliance that holds its own signature: a list of its files with their
 #                                              checksums (.mf), and the signature of that list with a certificate (.cert)
 #   <file>.isi                                a OneFS package that ends with its own signature, certificate and timestamp
-#   <file>.asc, <file>.asc.signed              a PGP signature: only recognised, checking one needs the signer's PGP key
+#   <file>.asc, <file>.asc.signed              a PGP signature, checked with the keys added to Slurp (Pgp.ps1)
 # Uses Windows' own .NET, so no OpenSSL. Dot-source it. Windows PowerShell 5.1 compatible. Keep this file ASCII-only.
 #
 # The certificate comes from the same place as the file, so a matching signature alone proves little: anyone can make a
@@ -13,6 +13,7 @@
 # signing. An expired certificate is fine when a trusted timestamp shows it was used before it expired.
 
 Add-Type -AssemblyName System.Security, System.Numerics
+. (Join-Path $PSScriptRoot 'Pgp.ps1')
 
 $SumKinds = [ordered]@{ sha256 = @('SHA-256', 64); sha384 = @('SHA-384', 96); sha512 = @('SHA-512', 128); sha1 = @('SHA-1', 40); md5 = @('MD5', 32) }
 # What a hash is called inside signatures and timestamps (the object identifier, in hex)
@@ -32,8 +33,8 @@ function New-Hasher([string]$Kind) {
     }
 }
 
-# Reads the file once for all the hashes wanted. Parts: pieces of it with a hash of their own, { start, length, kind }, which
-# get theirs in got. Shared: Size and Read tell how far it is; Stop ends it.
+# Reads the file once for all the hashes wanted. Parts: pieces of it with a hash of their own, { start, length, kind, and tail:
+# bytes that go after it }, which get theirs in got. Shared: Size and Read tell how far it is; Stop ends it.
 function Get-Hashes([string]$Path, [string[]]$Kinds, $Shared, $Parts) {
     $all = @{}
     foreach ($k in $Kinds) { if (-not $all.ContainsKey($k)) { $all[$k] = New-Hasher $k } }
@@ -54,7 +55,7 @@ function Get-Hashes([string]$Path, [string[]]$Kinds, $Shared, $Parts) {
         }
         $out = @{}
         foreach ($k in $all.Keys) { [void]$all[$k].TransformFinalBlock($buf, 0, 0); $out[$k] = $all[$k].Hash }
-        foreach ($p in $Parts) { [void]$p.hasher.TransformFinalBlock($buf, 0, 0); $p.got = ConvertTo-Hex $p.hasher.Hash }
+        foreach ($p in $Parts) { $tail = [byte[]]@($p.tail | Where-Object { $null -ne $_ }); [void]$p.hasher.TransformFinalBlock($tail, 0, $tail.Length); $p.got = ConvertTo-Hex $p.hasher.Hash }
         $out
     }
     finally { $fs.Dispose(); foreach ($h in $all.Values) { $h.Dispose() }; foreach ($p in $Parts) { $p.hasher.Dispose() } }
@@ -201,19 +202,6 @@ function Read-IsiSignature([string]$Path) {
 function Read-InnerSignature([string]$Path) { if ($Path -match '\.isi$') { Read-IsiSignature $Path } else { Read-OvaSignature $Path } }
 $Inner = '\.(isi|ova|ova\.signed)$'
 
-# The PGP signature beside a file: { file, key }. Nothing when there is none.
-$PgpKinds = 'asc', 'asc.signed'
-function Find-PgpSignature([string]$Path) {
-    foreach ($x in $PgpKinds) {
-        if (-not (Test-Path -LiteralPath "$Path.$x" -PathType Leaf) -or (Get-Item -LiteralPath "$Path.$x").Length -gt 64KB) { continue }
-        if ([IO.File]::ReadAllText("$Path.$x") -notmatch '(?s)-----BEGIN PGP SIGNATURE-----.*?\n\r?\n(.+?)\r?\n(?:=|-----END)') { continue }
-        $key = ''
-        # It names the key it was made with: a fingerprint, or the end of one
-        try { if ((ConvertTo-Hex ([Convert]::FromBase64String(($Matches[1] -replace '\s', '')))) -match '162104([0-9A-F]{40})|0910([0-9A-F]{16})') { $key = "$($Matches[1])$($Matches[2])" } } catch { }
-        return @{ file = [IO.Path]::GetFileName("$Path.$x"); key = $key }
-    }
-}
-
 # Which hash an RSA signature was made over: it says so inside, once opened with the public key. Empty: not made with this key.
 function Get-SignedHashKind($Rsa, [byte[]]$Signature) {
     $p = $Rsa.ExportParameters($false)
@@ -276,7 +264,8 @@ function Test-Package([string]$Dir, [string]$Name, $Sums, $Shared) {
     $path = Join-Path $Dir $Name
     $details = New-Object Collections.ArrayList
     $say = { param($State, $Text) [void]$details.Add([ordered]@{ state = $State; text = $Text }) }
-    $answer = { param($State, $Text) [ordered]@{ name = $Name; state = $State; text = $Text; details = @($details) } }
+    $missing = ''    # the PGP key that would settle it
+    $answer = { param($State, $Text) [ordered]@{ name = $Name; state = $State; text = $Text; details = @($details); pgpKey = $missing } }
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return (& $answer 'part' 'The file itself is not here') }
 
     # The signature and its certificate first: they say which hashes are needed
@@ -304,7 +293,15 @@ function Test-Package([string]$Dir, [string]$Name, $Sums, $Shared) {
     $kinds = @($good | ForEach-Object { $_.kind }) + @($signKind | Where-Object { $_ -and -not $ova })
     $have = @{}
     $parts = if ($ova) { $ova.parts }
-    if ($kinds.Count -or $parts) { $have = Get-Hashes $path $kinds $Shared $parts }
+    $pgp = Find-PgpSignature $path; $pgpPart = $null; $pgpWhy = ''; $pgpBad = ''; $pgpWho = ''
+    if ($pgp) {
+        if (-not $pgp.signature) { $pgpWhy = 'it could not be read' }
+        elseif (-not $pgp.key) { $pgpWhy = 'its key is not one of the PGP keys in Settings'; $missing = [string]$pgp.by }
+        elseif ($pgp.signature.Type -ne 0 -or -not $pgp.signature.Rsa -or -not $pgp.signature.Hash) { $pgpWhy = 'it is of a kind Slurp does not know' }
+        elseif ($pgp.signature.Hash -eq 'sha1') { $pgpWhy = 'it uses SHA-1, which is too weak to trust' }
+        else { $pgpPart = @{ start = [long]0; length = (Get-Item -LiteralPath $path).Length; kind = $pgp.signature.Hash; tail = $pgp.signature.Tail } }
+    }
+    if ($kinds.Count -or $parts -or $pgpPart) { $have = Get-Hashes $path $kinds $Shared (@($parts) + $pgpPart) }
 
     $matched = @(); $wrong = @()
     foreach ($s in $good) {
@@ -350,11 +347,22 @@ function Test-Package([string]$Dir, [string]$Name, $Sums, $Shared) {
         }
     }
     elseif ($hasSig) { & $say 'part' "The signature was not checked: $sigWhy" }
-    $pgp = Find-PgpSignature $path; $of = $Name -replace '\.asc(\.signed)?$', ''; $isPgp = $false
+    $of = $Name -replace '\.asc(\.signed)?$', ''; $isPgp = $false
     if ($of -ne $Name) { $isPgp = [bool](Find-PgpSignature (Join-Path $Dir $of)) }
-    if ($pgp) { & $say 'part' "$($pgp.file) is its PGP signature$(if ($pgp.key) { ", by key $($pgp.key)" }). Slurp can't check that kind: it needs the signer's PGP key" }
-    elseif ($isPgp) { & $say '' "This is the PGP signature of $of" }
-    elseif (-not $hasSig) {
+    if ($pgpPart) {
+        $k = $pgp.key; $made = $pgp.signature.Time
+        $print = [byte[]]@(for ($i = 0; $i -lt $pgpPart.got.Length; $i += 2) { [Convert]::ToByte($pgpPart.got.Substring($i, 2), 16) })
+        if (-not (Test-PgpHash $pgp.signer $print $pgp.signature)) { $pgpBad = 'The PGP signature does not belong to this file'; & $say 'bad' "$pgpBad ($($pgp.file))" }
+        else {
+            & $say 'ok' "The PGP signature belongs to this file ($($pgp.file)$(if ($made) { ", made $($made.ToString('yyyy-MM-dd'))" }))"
+            if ($pgp.signer.Expires -and (-not $made -or $made -gt $pgp.signer.Expires)) { $pgpWhy = "its key had expired on $($pgp.signer.Expires.ToString('yyyy-MM-dd'))"; $missing = [string]$pgp.by }
+            elseif ($pgp.signature.Subs[3] -and (Get-BigEndian $pgp.signature.Subs[3] 0 4) -and $made -and $made.AddSeconds((Get-BigEndian $pgp.signature.Subs[3] 0 4)) -lt (Get-Now)) { $pgpWhy = 'it was only valid for a time that is over' }
+            else { $pgpWho = $k.name; & $say 'ok' "By the PGP key of $($k.name), $($k.print), which you added to Slurp" }
+        }
+    }
+    if ($pgpWhy) { & $say 'part' "$($pgp.file) is a PGP signature$(if ($pgp.by) { " by key $($pgp.by)" }), but $pgpWhy" }
+    if (-not $pgp -and $isPgp) { & $say '' "This is the PGP signature of $of" }
+    elseif (-not $pgp -and -not $hasSig) {
         & $say '' 'Not signed'
         # What a zip holds may be signed all the same
         if ($Name -like '*.zip') {
@@ -370,11 +378,13 @@ function Test-Package([string]$Dir, [string]$Name, $Sums, $Shared) {
 
     if ($wrong.Count) { return (& $answer 'bad' "$($wrong -join ' and ') does not match") }
     if ($sigBad) { return (& $answer 'bad' $sigBad) }
+    if ($pgpBad) { return (& $answer 'bad' $pgpBad) }
     if ($who -and -not $doubt) { return (& $answer 'ok' ("Signed by $who" + $(if ($matched.Count) { ", $sumText" }))) }
+    if ($pgpWho) { return (& $answer 'ok' ("Signed with the PGP key of $pgpWho" + $(if ($matched.Count) { ", $sumText" }))) }
     $start = $(if ($matched.Count) { $sumText } else { 'No checksum' })
     if ($who) { return (& $answer 'part' "$start. Signed as $who, but $doubt") }
     if ($hasSig) { return (& $answer 'part' "$start. The signature was not checked: $doubt") }
-    if ($pgp) { return (& $answer 'part' "$start. It has a PGP signature, which Slurp can't check") }
+    if ($pgp) { return (& $answer 'part' "$start. It has a PGP signature, but $pgpWhy") }
     if (-not $matched.Count) { return (& $answer 'part' 'The checksum file could not be read') }
     & $answer 'part' $(if ($isPgp) { "$sumText. This is the signature of $of" } else { "$sumText, not signed" })
 }

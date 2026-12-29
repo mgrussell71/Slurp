@@ -237,6 +237,7 @@ guard(async () => {
   $('folder').value = prefs.get('folder') || app.folder;
   startUpdates(app);
   startCheck();
+  setKeys(await api('GET', '/api/keys'));
   await api('POST', '/api/queue/atonce', { count: prefs.get('atOnce', 3) });
   setQueue(await api('GET', '/api/queue'));
 })();

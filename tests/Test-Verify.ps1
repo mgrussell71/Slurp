@@ -121,11 +121,38 @@ try {
     $r = New-Isi 'extra.isi' { $extra = [byte[]](1, 2, 3) }; Check 'a package with something added is not a pass' ($r.state -eq 'part') $r
     Compress-Archive -LiteralPath "$t\good.ova.signed" "$t\holds.zip"; [IO.File]::WriteAllText("$t\holds.zip.sha256", (Get-Sha "$t\holds.zip")); $r = Run 'holds.zip'; Check 'a zip with an appliance says so' (($r.details | ConvertTo-Json) -match 'good.ova.signed, which may be signed itself') $r
 
-    # PGP: a made-up signature that names its key
-    $pgp = "-----BEGIN PGP SIGNATURE-----`n`n" + [Convert]::ToBase64String([byte[]](0x89, 1, 0xB3, 4, 0, 1, 8, 0, 0x1D, 0x16, 0x21, 4) + [byte[]](1..20) + [byte[]](9, 9)) + "`n=abcd`n-----END PGP SIGNATURE-----`n"
-    $f = New-File 'pgp.tgz'; [IO.File]::WriteAllText("$f.asc.signed", $pgp); [IO.File]::WriteAllText("$f.asc.signed.md5", (Get-Sha "$f.asc.signed" MD5)); [IO.File]::WriteAllText("$f.sha256", (Get-Sha $f))
-    $r = Run 'pgp.tgz'; Check 'a PGP signature is told, with its key, and is not a pass' ($r.state -eq 'part' -and $r.text -match "PGP signature, which Slurp can't check" -and ($r.details | ConvertTo-Json) -match '0102030405060708090A0B0C0D0E0F1011121314') $r
+    # PGP, with keys made by gpg
+    function Gpg { $ErrorActionPreference = 'Continue'; & $gpg --homedir $gpgHome --batch --yes --quiet --pinentry-mode loopback --passphrase '' @args 2>&1 | Where-Object { $_ -is [string] } }
+    $gpg = Join-Path (Split-Path $OpenSsl) 'gpg.exe'; [void][IO.Directory]::CreateDirectory("$t\gpg"); $gpgHome = '/' + $c.Substring(0, 1).ToLower() + $c.Substring(2) + '/gpg'
+    $KeyDir = "$t\keys"
+    foreach ($n in 'Vendor', 'Stranger') { Gpg --quick-gen-key "Example $n <$n@example.com>" rsa3072 'sign' never }
+    $prints = @{}; $keyText = @{}
+    foreach ($n in 'Vendor', 'Stranger') { $prints[$n] = (Gpg --with-colons --list-keys "$n@example.com" | Where-Object { $_ -match '^fpr' } | Select-Object -First 1).Split(':')[9]; $keyText[$n] = (Gpg --armor --export "$n@example.com") -join "`n" }
+    function PgpSign([string]$Name, [string]$Who = 'Vendor', [string]$Hash = 'SHA256', [string]$As = 'asc.signed') { Gpg --armor --digest-algo $Hash --local-user "$Who@example.com" --output "$c/$Name.$As" --detach-sign "$c/$Name" }
+    $f = New-File 'pgp.tgz'; PgpSign 'pgp.tgz'; [IO.File]::WriteAllText("$f.asc.signed.md5", (Get-Sha "$f.asc.signed" MD5)); [IO.File]::WriteAllText("$f.sha256", (Get-Sha $f))
+    $r = Run 'pgp.tgz'; Check 'a PGP signature by a key not added is not a pass' ($r.state -eq 'part' -and $r.text -match 'its key is not one of' -and ($r.details | ConvertTo-Json) -match $prints.Vendor) $r
     $r = Run 'pgp.tgz.asc.signed'; Check 'the signature file is called what it is' ($r.text -eq 'MD5 matches. This is the signature of pgp.tgz') $r
+    $k = @(Read-PgpKeys $keyText.Vendor); Check 'a key is read' ($k.Count -eq 1 -and $k[0].print -eq $prints.Vendor -and $k[0].name -eq 'Example Vendor <Vendor@example.com>' -and -not $k[0].expires) $k
+    Save-PgpKeys $keyText.Vendor
+    $r = Run 'pgp.tgz'; Check 'with its key added it passes' ($r.state -eq 'ok' -and $r.text -eq 'Signed with the PGP key of Example Vendor <Vendor@example.com>, SHA-256 matches') $r
+    $f = New-File 'pgp512.bin'; PgpSign 'pgp512.bin' 'Vendor' 'SHA512' 'asc'; $r = Run 'pgp512.bin'; Check 'SHA-512, no checksum' ($r.state -eq 'ok') $r
+    $f = New-File 'pgpbad.bin'; PgpSign 'pgpbad.bin'; [IO.File]::AppendAllText($f, '!'); $r = Run 'pgpbad.bin'; Check 'a changed file fails' ($r.state -eq 'bad' -and $r.text -match 'PGP signature does not belong') $r
+    $f = New-File 'pgpother.bin'; PgpSign 'pgpother.bin' 'Stranger'; $r = Run 'pgpother.bin'; Check 'another key is not a pass' ($r.state -eq 'part') $r
+    $f = New-File 'pgpjunk.bin'; [IO.File]::WriteAllText("$f.asc", "-----BEGIN PGP SIGNATURE-----`n`nAAAA`n-----END PGP SIGNATURE-----"); $r = Run 'pgpjunk.bin'; Check 'an unreadable PGP signature is not a pass' ($r.state -eq 'part' -and $r.text -match 'could not be read') $r
+    $f = New-File 'pgpsum.bin'; PgpSign 'pgpsum.bin'; [IO.File]::WriteAllText("$f.sha256", '0' * 64); $r = Run 'pgpsum.bin'; Check 'a good PGP signature does not hide a wrong checksum' ($r.state -eq 'bad') $r
+    # Signing keys below the main one
+    Gpg --quick-add-key $prints.Stranger rsa2048 sign never; Save-PgpKeys ((Gpg --armor --export 'Stranger@example.com') -join "`n")
+    Remove-Item "$t\pgpother.bin.asc.signed"; PgpSign 'pgpother.bin' 'Stranger'; $r = Run 'pgpother.bin'; Check 'signed with a subkey' ($r.state -eq 'ok' -and ($r.details | ConvertTo-Json) -match $prints.Stranger -and (Find-PgpSignature "$t\pgpother.bin").by -ne $prints.Stranger) $r
+    Check 'the keys that were added are listed' (@(Get-KeyView (Get-SavedKeys)).Count -eq 2)
+    Remove-PgpKey $prints.Stranger; Remove-PgpKey '..\x'; $r = Run 'pgpother.bin'; Check 'a removed key no longer counts' ($r.state -eq 'part') $r
+    $why = { param($x) try { [void]@(Read-PgpKeys $x); '' } catch { $_.Exception.Message } }
+    Check 'a private key is refused' ((& $why ((Gpg --armor --export-secret-keys 'Vendor@example.com') -join "`n")) -match 'private key')
+    Check 'text without a key is refused' ((& $why 'hello') -match 'no PGP public key')
+    $lines = $keyText.Vendor -split "`n"; Check 'half a key is refused' ((& $why (($lines[0..6] + $lines[-1]) -join "`n")) -match "can't be read")
+    # The name changed after the key was made: same length, one letter
+    $raw = Read-PgpText $keyText.Vendor 'PUBLIC KEY BLOCK'; $at = [Text.Encoding]::GetEncoding(28591).GetString($raw).IndexOf('Example Vendor'); $raw[$at] = 88
+    Check 'a changed name is refused' ((& $why (ConvertTo-Pem $raw 'PGP PUBLIC KEY BLOCK')) -match 'tampered')
+    & (Join-Path (Split-Path $OpenSsl) 'gpgconf.exe') --homedir $gpgHome --kill all 2>$null
 
     # Two years on, the certificates have expired
     function Get-Now { [DateTime]::UtcNow.AddYears(2) }

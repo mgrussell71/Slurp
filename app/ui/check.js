@@ -26,6 +26,7 @@ function setCheck(v) {
     checkDrawn = key;
     $('checkList').replaceChildren(...[...v.items].sort((a, b) => VERDICT[a.state][3] - VERDICT[b.state][3]).map((i) => foundRow(i, open.has(i.name))));
   }
+  if (!v.busy) huntKeys(v.items);
   clearTimeout(checkTimer);
   if (v.busy && !state.quit) checkTimer = setTimeout(async () => { try { setCheck(await api('GET', '/api/verify')); } catch (e) { banner(e.message); } }, 500);
 }

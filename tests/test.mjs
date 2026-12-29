@@ -22,9 +22,10 @@ const big = Buffer.alloc(4_000_000, (i) => i); for (let i = 0; i < big.length; i
 const files = { '/files/one.pdf': 'one'.repeat(900), '/files/two%20words.pdf': 'two'.repeat(900), '/other/one.pdf': 'other'.repeat(900), '/files/Case.zip': 'upper', '/files/case.zip': 'lower',
   '/files/empty.txt': '', '/files/slow.bin': big, '/files/norange.bin': big, '/files/good.iso': 'good', '/files/good.iso.sha256': sha('good') + '  good.iso', '/files/bad.iso': 'bad', '/files/bad.iso.sha256': '0'.repeat(64) };
 const hrefs = ['one.pdf', 'two%20words.pdf', '../other/one.pdf', 'Case.zip', 'case.zip', 'empty.txt', 'slow.bin', 'norange.bin', 'good.iso', 'good.iso.sha256', 'bad.iso', 'bad.iso.sha256', 'missing.pdf', 'login.docx', 'page.html', '#top', 'mailto:a@example.com', 'javascript:alert(1)'];
-const ranges = [];
+const ranges = [], asked = [], exampleKey = fs.readFileSync(path.join(source, 'tests/example-key.asc'), 'utf8');
 const site = http.createServer(async (q, s) => {
   if (q.url.startsWith('/repos/mgrussell71/Slurp/')) { gitHub(new URL(q.url, 'http://x'), s); return; }
+  if (q.url.startsWith('/key/')) { const id = q.url.slice(5); asked.push(id); if (!/^(B9EB|F{16})/.test(id)) s.writeHead(404); else s.writeHead(200, { 'Content-Type': 'application/pgp-keys' }); s.end(exampleKey); return; }
   if (q.url === '/slowpage/') await sleep(2500);
   if (['/files/', '/files/login.docx', '/slowpage/'].includes(q.url)) { s.writeHead(200, { 'Content-Type': 'text/html' }); s.end(hrefs.map((h) => `<a class="x" href="${h}">x</a>`).join('\n')); return; }
   if (files[q.url] === undefined) { s.writeHead(404); s.end('no'); return; }
@@ -40,6 +41,7 @@ const site = http.createServer(async (q, s) => {
 });
 await new Promise((r) => site.listen(0, '127.0.0.1', r));
 const base = `http://127.0.0.1:${site.address().port}`;
+process.env.SLURP_KEYSERVERS = base + '/key/{0}';    // not the real ones
 
 // ---- the made-up GitHub, and an installed copy at its first release
 const release = (n, title) => ({ sha: String(n).repeat(40), commit: { message: title + '\n\nMore about it', committer: { date: `2026-01-0${n}T12:00:00Z` } } });
@@ -188,6 +190,29 @@ try {
   check('a drive that is not there is explained', await until(`$('bannerText').textContent.includes("Can't use that folder")`), await js(`$('bannerText').textContent`));
   await type('folder', out); await tick('none'); await click('clear');
 
+  // PGP keys
+  let got = '';
+  const keyFile = exampleKey, setText = (t) => js(`$('keyText').value=${JSON.stringify(t)}`);
+  const pgpFile = path.join(out, 'pgp.bin'), result = async () => { await js(`(location.hash='check',$('checkSummary').textContent='')`); await click('checkGo'); await until(`!$('checkGo').disabled && $('checkSummary').textContent.includes('checked')`); return (await jsObj(`[...document.querySelectorAll('.found')].map(x=>x.querySelector('b').textContent+': '+x.querySelector('.st').textContent+x.querySelector('.muted').textContent)`)).find((x) => x.startsWith('pgp.bin')); };
+  fs.writeFileSync(pgpFile, 'signed by the example key'); fs.copyFileSync(path.join(source, 'tests/example-signature.asc'), pgpFile + '.asc');
+  check('without its key, a PGP signature is Partial', /Partial.*PGP keys in Settings/.test(got = await result()), got);
+  check('the missing key is looked for', await until(`$('keyHunt').textContent.includes('Found on 127.0.0.1: Example Vendor')`), await js(`$('keyHunt').textContent`)); await shot('hunt.png');
+  await js(`$('keyHunt').querySelector('button').click()`);
+  check('and shown, not added', await js(`location.hash==='#settings' && !$('keyConfirm').classList.contains('hidden') && $('keyFrom').textContent.includes('127.0.0.1')`) && !fs.existsSync(path.join(root, 'keys')));
+  await click('keyCancel'); await type('keyId', '0x' + 'a'.repeat(16)); await click('keySearch');
+  check('a key no server has is explained', await until(`$('bannerText').textContent.includes("don't have that key")`), await js(`$('bannerText').textContent`));
+  await click('bannerClose'); await type('keyId', 'F'.repeat(16)); await click('keySearch');
+  check('another key than asked for is refused', await until(`$('bannerText').textContent.includes("don't have that key")`) && await js(`$('keyConfirm').classList.contains('hidden')`));
+  check('only fingerprints are sent, each once', asked.length === 3 && asked.every((x) => /^([0-9A-F]{16}|[0-9A-F]{40})$/.test(x)), asked.join());
+  await setText('hello'); await click('keyRead');
+  check('what is no key is explained', await until(`$('bannerText').textContent.includes('no PGP public key')`), await js(`$('bannerText').textContent`));
+  await setText(keyFile); await click('keyRead');
+  check('a key is shown before it counts', await until(`!$('keyConfirm').classList.contains('hidden') && $('keyNew').textContent.includes('Example Vendor')`) && !fs.existsSync(path.join(root, 'keys')), await js(`$('bannerText').textContent`));
+  await shot('key.png'); await click('keySave');
+  check('a key is added', await until(`$('keyList').textContent.includes('Example Vendor') && $('keyText').value===''`) && fs.readdirSync(path.join(root, 'keys')).length === 1);
+  check('then the file passes', /Passed.*Example Vendor/.test(got = await result()), got);
+  fs.appendFileSync(pgpFile, '!'); check('and fails when it is changed', /Failed/.test(got = await result()), got);
+
   await js(`location.hash='settings'`); await js(`document.querySelector('input[name=theme][value=dark]').click()`); await js(`document.querySelector('input[value=midnight]').click()`);
   await sleep(200); await shot('settings.png');
   await js(`void location.reload()`); await sleep(1200);
@@ -212,6 +237,9 @@ try {
   check('it says which release it is', (await js(`$('appVersion').textContent`)).startsWith('Release 2, 2026-01-0'), await js(`$('appVersion').textContent`));
   check('old app files are gone, other files stay', !fs.existsSync(path.join(root, 'app/ui/old.js')) && read('mine.txt') === 'mine' && read('README.md').endsWith('second'));
   check('a new top file arrives', fs.existsSync(path.join(root, 'Slurp.lnk')));
+  check('PGP keys stay after an update', await until(`$('keyList').textContent.includes('Example Vendor')`));
+  await js(`window.confirm=()=>true`); await js(`$('keyList').querySelector('button').click()`);
+  check('a key is removed', await until(`!$('keyList').children.length`) && !fs.readdirSync(path.join(root, 'keys')).length);
   check('the replaced version is kept', fs.readdirSync(path.join(root, 'backups')).filter((f) => /^app-.*-1111111\.zip$/.test(f)).length === 1);
   check('no update files are left', !fs.readdirSync(os.tmpdir()).some((f) => f.startsWith('slurp-update-')));
   check('theme and folder are kept after it', await js(`document.documentElement.dataset.dark+$('folder').value`) === 'midnight' + out);

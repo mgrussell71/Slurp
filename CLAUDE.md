@@ -13,6 +13,9 @@ runs by itself as a plain window.
 - `Slurp.lnk` is made by `tools\New-Shortcut.ps1`, never saved by Windows: that would put the PC's name and paths in it.
 - `app\Verify.ps1` never calls a signed file Passed unless Windows trusts the certificate for signing software: it comes from the same
   place as the file, so its name alone proves nothing. What can't be confirmed is Partial, never Passed and never Failed.
+- PGP (`app\Pgp.ps1`) has no such authority, so only keys the person added count; one found on a key server
+  is shown for them to confirm, never added by itself. They are in `keys\` (ignored by git): never ship
+  a key with the app or commit one. `tests\example-key.asc` is made up.
 - A git checkout is never updated by the app. The copy people use is a folder without `.git`.
 - `app\ui\palettes.css` is the same file as in Lab Configurator, and `style.css` follows its look: change them there first.
 - One server thread: anything slow (scan, folder window, GitHub) goes through `Start-Waiting`, so downloads keep moving.
