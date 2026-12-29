@@ -239,6 +239,8 @@ function Start-LinkItem {
     param($Item, [string]$Folder, $Auth)
     $Item.Folder = $Folder
     $Item.Note = ''
+    # Made here too: it may have gone since the download was added
+    try { [void][IO.Directory]::CreateDirectory($Folder) } catch { throw "Can't make the folder. $($_.Exception.InnerException.Message)" }
     $final = Join-Path $Folder $Item.Name
     if (Test-Path -LiteralPath $final) {
         $Item.Size = $Item.Got = (Get-Item -LiteralPath $final).Length

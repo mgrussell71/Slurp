@@ -176,6 +176,18 @@ try {
   await js(`location.hash='downloads'`); await click('clear');
   check('clear', await until(`state.queue.items.length===0`));
 
+  // Folders that aren't there
+  const deep = path.join(tmp, 'not here', 'nor here', 'new one');
+  await js(`location.hash='grab'`); await type('folder', deep); await tick('one.pdf', 'missing.pdf'); await click('download'); await sleep(300); await idle();
+  check('missing folders are made, also inside each other', fs.existsSync(path.join(deep, 'one.pdf')), JSON.stringify(await queue()));
+  fs.rmSync(path.join(tmp, 'not here'), { recursive: true });
+  await click('retryAll'); await sleep(300); await idle();
+  check('and made again for a retry', fs.existsSync(deep) && (await queue())['missing.pdf'].includes('404'), JSON.stringify(await queue()));
+  const none = [...'QRUVWXYZ'].map((d) => d + ':').find((d) => !fs.existsSync(d + '\\'));
+  await type('folder', none + '\\new'); await tick('one.pdf'); await click('download');
+  check('a drive that is not there is explained', await until(`$('bannerText').textContent.includes("Can't use that folder")`), await js(`$('bannerText').textContent`));
+  await type('folder', out); await tick('none'); await click('clear');
+
   await js(`location.hash='settings'`); await js(`document.querySelector('input[name=theme][value=dark]').click()`); await js(`document.querySelector('input[value=midnight]').click()`);
   await sleep(200); await shot('settings.png');
   await js(`void location.reload()`); await sleep(1200);

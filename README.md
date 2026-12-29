@@ -48,6 +48,7 @@ Windows may ask the certificate's maker online for a missing certificate or whet
 
 - Stopped or closed halfway? Download the same link to the same folder again and it goes on where it stopped, if the
   website allows that. Until then the folder holds an `slurp_....part` file.
+- The folder to save to is made if it isn't there yet, with the folders above it.
 - A file whose name is already in the folder is not downloaded again, even if the website has a newer one.
 - The app runs on Windows PowerShell. A PC where IT blocks scripts will block it too.
 
