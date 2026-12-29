@@ -45,7 +45,7 @@ const installUpdate = guard(async () => {
       const now = await api('GET', '/api/ping').catch(() => null);
       if (now && now.pid !== old) { location.reload(); return; }
     }
-    throw new Error("Slurp didn't come back. Start it again with Start.cmd.");
+    throw new Error("Slurp didn't come back. Close this window and start it again.");
   } catch (e) { updateWork = ''; drawUpdates(); throw e; }
 });
 

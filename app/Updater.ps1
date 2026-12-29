@@ -9,9 +9,9 @@ param([string]$Api = 'https://api.github.com')    # tests: a made-up GitHub on t
 
 $UpdateRepo = 'mgrussell71/Slurp'
 $UpdateApi = $Api
-$ReleaseTop = @('Start.cmd', 'README.md', 'LICENSE')
+$ReleaseTop = @('Start.cmd', 'Start.ps1', 'README.md', 'LICENSE')
 # What a release must have before anything is changed
-$ReleaseFiles = @('Start.cmd', 'app\Launch.ps1', 'app\Server.ps1', 'app\Slurp.ps1', 'app\Updater.ps1', 'app\ui\index.html', 'app\ui\app.js')
+$ReleaseFiles = @('Start.cmd', 'Start.ps1', 'app\Launch.ps1', 'app\Server.ps1', 'app\Slurp.ps1', 'app\Updater.ps1', 'app\ui\index.html', 'app\ui\app.js')
 
 function Invoke-GitHub([string]$Path, [string]$OutFile) {
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12

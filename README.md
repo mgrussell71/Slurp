@@ -7,6 +7,8 @@ Works like DownThemAll, without a browser plugin, an installer or admin rights.
 
 1. On this page, choose **Code**, then **Download ZIP**, and unzip it to a folder of your own.
 2. Double-click **Start.cmd** in it. If Windows asks whether you trust the file, that is because it was downloaded.
+   If .cmd files are blocked on the PC, right-click **Start.ps1** and choose **Run with PowerShell**. Or open PowerShell in the folder
+   and type `powershell -ExecutionPolicy Bypass -File .\Start.ps1`.
 
 The app opens in a window of its own (Edge) and stops
 when you close it. It updates itself from this page after that (see Updates). It needs Windows 10 (1803) or later.
@@ -33,17 +35,17 @@ then Ctrl+C, and choose **Paste copied page**. Files that need a sign-in themsel
 The app asks this repository for a newer version each time it opens. The button at the top left says **Up to date**, **Update
 available**, or **Check for updates** when it is not known. Nothing is installed by itself: choose **Update now** in Settings.
 
-- Only `app\`, `Start.cmd`, `README.md` and `LICENSE` are replaced. The version you had is kept as a zip in `backups\` (the newest 5):
+- Only `app\`, `Start.cmd`, `Start.ps1`, `README.md` and `LICENSE` are replaced. The version you had is kept as a zip in `backups\` (the newest 5):
   to go back, close the app and unzip one over the folder.
 - A copy that was just downloaded as a zip doesn't know its version, so it offers an update once.
-- From a command prompt: `Start.cmd -CheckUpdate` lists what's new, `Start.cmd -Update` installs it.
+- From a command prompt: `Start.cmd -CheckUpdate` lists what's new, `Start.cmd -Update` installs it (`Start.ps1` takes the same).
 - A git checkout is never updated by the app: use `git pull`.
 
 ## What is where
 
 | | |
 |---|---|
-| `Start.cmd`, `app\Launch.ps1` | start the app |
+| `Start.cmd`, `Start.ps1`, `app\Launch.ps1` | start the app |
 | `app\Server.ps1` | the local server, only reachable from this PC |
 | `app\ui\` | the page; `palettes.css` is the same file as in Lab Configurator |
 | `app\Updater.ps1` | finds and installs updates |

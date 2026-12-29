@@ -12,7 +12,7 @@ async function api(method, path, body) {
   if (body !== undefined) { opts.body = JSON.stringify(body); opts.headers['Content-Type'] = 'application/json'; }
   let res;
   try { res = await fetch(path, opts); }
-  catch (e) { throw new Error('Slurp is not running any more. Start it again with Start.cmd.'); }
+  catch (e) { throw new Error('Slurp is not running any more. Close this window and start it again.'); }
   const data = await res.json().catch(() => null);
   if (!res.ok) throw new Error((data && data.error) || `${res.status} ${res.statusText}`);
   return data;

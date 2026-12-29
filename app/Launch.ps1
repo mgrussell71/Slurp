@@ -23,7 +23,7 @@ if ($CheckUpdate -or $Update) {
         if (-not $u.newer) { Write-Host 'Up to date.'; exit 0 }
         foreach ($c in $u.changes) { Write-Host "$($c.date.Substring(0, 10))  $($c.title)" }
         if ($Update) { $null = Install-Update $root $u.changes[0].sha; Write-Host 'Updated. If Slurp is open, close it and start it again.' -ForegroundColor Green }
-        else { Write-Host 'Start.cmd -Update installs it.' }
+        else { Write-Host 'Start again with -Update to install it.' }
         exit 0
     } catch { Write-Host $_.Exception.Message -ForegroundColor Red; exit 1 }
 }

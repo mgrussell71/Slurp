@@ -45,7 +45,7 @@ const base = `http://127.0.0.1:${site.address().port}`;
 const release = (n, title) => ({ sha: String(n).repeat(40), commit: { message: title + '\n\nMore about it', committer: { date: `2026-01-0${n}T12:00:00Z` } } });
 const first = release(1, 'The first one'), second = release(2, 'A second one'), broken = release(3, 'A broken one');
 let releases = [first], down = false;
-const copyApp = (to) => { for (const f of ['app', 'Start.cmd', 'README.md', 'LICENSE']) fs.cpSync(path.join(source, f), path.join(to, f), { recursive: true }); fs.rmSync(path.join(to, 'app/version.json'), { force: true }); };
+const copyApp = (to) => { for (const f of ['app', 'Start.cmd', 'Start.ps1', 'README.md', 'LICENSE']) fs.cpSync(path.join(source, f), path.join(to, f), { recursive: true }); fs.rmSync(path.join(to, 'app/version.json'), { force: true }); };
 function zipOf(r, change) {
   const dir = path.join(tmp, 'zip' + r.sha[0]), top = path.join(dir, 'mgrussell71-Slurp-' + r.sha.slice(0, 7));
   copyApp(top); change(top);
@@ -68,13 +68,15 @@ function gitHub(u, s) {
   s.writeHead(200, { 'Content-Type': 'application/json', Link: `<https://x/?page=2>; rel="next", <https://x/?per_page=1&page=${releases.length - at}>; rel="last"` }); s.end(JSON.stringify([releases[at]]));
 }
 // Not waited for in one go: the made-up GitHub has to answer meanwhile
-const start = (...a) => new Promise((r) => {
-  const p = spawn('cmd.exe', ['/c', path.join(root, 'Start.cmd'), '-UpdateApi', base, ...a], { stdio: ['ignore', 'pipe', 'ignore'] });
+const ps1 = ['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(root, 'Start.ps1')];
+const cmd = ['cmd.exe', '/c', path.join(root, 'Start.cmd')];
+const start = ([exe, ...how], ...a) => new Promise((r) => {
+  const p = spawn(exe, [...how, '-UpdateApi', base, ...a], { stdio: ['ignore', 'pipe', 'ignore'] });
   let said = ''; p.stdout.on('data', (d) => { said += d; }); p.on('exit', () => setTimeout(() => r(said), 100));
 });
 
 // ---- the app and the browser
-const said = await start('-NoBrowser');
+const said = await start(ps1, '-NoBrowser');
 const url = /http:\/\/localhost:\d+\/#token=\w+/.exec(said)[0];
 const origin = new URL(url).origin;
 const edge = ['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Microsoft/Edge/Application/msedge.exe'].find(fs.existsSync);
@@ -178,9 +180,10 @@ try {
   check('no update files are left', !fs.readdirSync(os.tmpdir()).some((f) => f.startsWith('slurp-update-')));
   check('theme and folder are kept after it', await js(`document.documentElement.dataset.dark+$('folder').value`) === 'midnight' + out);
   releases = [broken, second, first];
-  check('from the command line', /2026-01-03 +A broken one/.test(await start('-CheckUpdate')) && (await start('-Update')).includes('error in Server.ps1'));
+  check('from the command line', /2026-01-03 +A broken one/.test(await start(cmd, '-CheckUpdate')) && (await start(cmd, '-Update')).includes('error in Server.ps1'));
+  check('from Start.ps1', /2026-01-03 +A broken one/.test(await start(ps1, '-CheckUpdate')));
   fs.mkdirSync(path.join(root, '.git'));
-  check('a git checkout is not updated', (await start('-Update')).includes('git pull'));
+  check('a git checkout is not updated', (await start(cmd, '-Update')).includes('git pull'));
 
   check('no errors in the page', !errors.filter((e) => !/status of (400|500)|ERR_CONNECTION_REFUSED/.test(e)).length, errors.join('\n'));
   await cdp('Page.navigate', { url: 'about:blank' });

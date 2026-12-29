@@ -277,7 +277,7 @@ function Invoke-Request($Ctx) {
     try {
         $path = $req.Url.AbsolutePath
         if (-not $path.StartsWith('/api/')) { Send-Static $req $res; return }
-        if ($req.Headers['X-Token'] -cne $Token) { Send-Json $res 401 @{ error = 'This page is from an earlier start. Open Slurp again with Start.cmd.' }; return }
+        if ($req.Headers['X-Token'] -cne $Token) { Send-Json $res 401 @{ error = 'This page is from an earlier start. Close it and start Slurp again.' }; return }
         $body = $null
         if ($req.HasEntityBody) {
             $sr = New-Object IO.StreamReader($req.InputStream, [Text.Encoding]::UTF8)

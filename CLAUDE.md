@@ -1,6 +1,6 @@
 # Slurp - notes for Claude
 
-Lists the links on a web page and downloads the ones picked. `Start.cmd` -> `app\Launch.ps1` -> `app\Server.ps1` (hidden localhost
+Lists the links on a web page and downloads the ones picked. `Start.cmd` or `Start.ps1` (for PCs that block .cmd files; keep them the same) -> `app\Launch.ps1` -> `app\Server.ps1` (hidden localhost
 server) + `app\ui\` (plain HTML/JS, no build step). `app\Slurp.ps1` finds links and downloads through Windows' curl.exe; it also
 runs by itself as a plain window.
 
