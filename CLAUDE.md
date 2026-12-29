@@ -10,6 +10,7 @@ runs by itself as a plain window.
 - **Every push to `main` that changes `app\` is a release** offered to installed copies (`app\Updater.ps1`), with the commit's first
   line as "what's new": write it for the person using the app, and run `node tests\test.mjs` first. Everything the app needs lives in
   `app\`, or in `$ReleaseTop`: a change elsewhere reaches nobody. Commit or push only when asked.
+- `Slurp.lnk` is made by `tools\New-Shortcut.ps1`, never saved by Windows: that would put the PC's name and paths in it.
 - A git checkout is never updated by the app. The copy people use is a folder without `.git`.
 - `app\ui\palettes.css` is the same file as in Lab Configurator, and `style.css` follows its look: change them there first.
 - One server thread: anything slow (scan, folder window, GitHub) goes through `Start-Waiting`, so downloads keep moving.

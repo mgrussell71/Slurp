@@ -45,7 +45,7 @@ const base = `http://127.0.0.1:${site.address().port}`;
 const release = (n, title) => ({ sha: String(n).repeat(40), commit: { message: title + '\n\nMore about it', committer: { date: `2026-01-0${n}T12:00:00Z` } } });
 const first = release(1, 'The first one'), second = release(2, 'A second one'), broken = release(3, 'A broken one');
 let releases = [first], down = false;
-const copyApp = (to) => { for (const f of ['app', 'Start.cmd', 'Start.ps1', 'README.md', 'LICENSE']) fs.cpSync(path.join(source, f), path.join(to, f), { recursive: true }); fs.rmSync(path.join(to, 'app/version.json'), { force: true }); };
+const copyApp = (to) => { for (const f of ['app', 'Start.cmd', 'Start.ps1', 'Slurp.lnk', 'README.md', 'LICENSE']) fs.cpSync(path.join(source, f), path.join(to, f), { recursive: true }); fs.rmSync(path.join(to, 'app/version.json'), { force: true }); };
 function zipOf(r, change) {
   const dir = path.join(tmp, 'zip' + r.sha[0]), top = path.join(dir, 'mgrussell71-Slurp-' + r.sha.slice(0, 7));
   copyApp(top); change(top);
@@ -56,6 +56,7 @@ copyApp(root);
 fs.writeFileSync(path.join(root, 'app/version.json'), JSON.stringify({ commit: first.sha, date: first.commit.committer.date, number: 1, title: 'The first one' }));
 fs.writeFileSync(path.join(root, 'app/ui/old.js'), '// gone in the second release');
 fs.writeFileSync(path.join(root, 'mine.txt'), 'mine');
+fs.rmSync(path.join(root, 'Slurp.lnk'));    // comes with the second release
 const append = (f, t) => fs.appendFileSync(f, t);
 const zips = { [second.sha]: zipOf(second, (d) => { append(path.join(d, 'app/ui/theme.js'), '\nwindow.second = true;'); append(path.join(d, 'README.md'), 'second'); }),
   [broken.sha]: zipOf(broken, (d) => append(path.join(d, 'app/Server.ps1'), '\nif (')) };
@@ -162,6 +163,10 @@ try {
   await js(`void location.reload()`); await sleep(1200);
   check('theme and folder are kept', await js(`document.documentElement.dataset.theme+document.documentElement.dataset.dark+$('folder').value`) === 'darkmidnight' + out);
 
+  // The shortcut is public: nothing of the PC it was made on
+  const lnk = fs.readFileSync(path.join(source, 'Slurp.lnk')), lnkText = (lnk.toString('latin1') + lnk.toString('utf16le') + lnk.subarray(1).toString('utf16le')).toLowerCase();
+  check('the shortcut is relative and says nothing about this PC', lnkText.includes('-file .\\start.ps1') && ![os.hostname(), os.userInfo().username, 'users\\'].some((t) => lnkText.includes(t.toLowerCase())));
+
   // Updates
   const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
   const checkNow = async () => { await until(`!$('updateCheck').disabled`); await click('updateCheck'); await until(`!updateWork`); };
@@ -176,6 +181,7 @@ try {
   check('the update is installed and the app comes back', await until(`window.second && $('updateButton').textContent.includes('Up to date')`, 40), await js(`$('bannerText').textContent`));
   check('it says which release it is', (await js(`$('appVersion').textContent`)).startsWith('Release 2, 2026-01-0'), await js(`$('appVersion').textContent`));
   check('old app files are gone, other files stay', !fs.existsSync(path.join(root, 'app/ui/old.js')) && read('mine.txt') === 'mine' && read('README.md').endsWith('second'));
+  check('a new top file arrives', fs.existsSync(path.join(root, 'Slurp.lnk')));
   check('the replaced version is kept', fs.readdirSync(path.join(root, 'backups')).filter((f) => /^app-.*-1111111\.zip$/.test(f)).length === 1);
   check('no update files are left', !fs.readdirSync(os.tmpdir()).some((f) => f.startsWith('slurp-update-')));
   check('theme and folder are kept after it', await js(`document.documentElement.dataset.dark+$('folder').value`) === 'midnight' + out);

@@ -7,7 +7,10 @@ Works like DownThemAll, without a browser plugin, an installer or admin rights.
 
 1. On this page, choose **Code**, then **Download ZIP**, and unzip it to a folder of your own.
 2. Double-click **Start.cmd** in it. If Windows asks whether you trust the file, that is because it was downloaded.
-   If .cmd files are blocked on the PC, right-click **Start.ps1** and choose **Run with PowerShell**. Or open PowerShell in the folder
+   If script files are blocked or open in a text editor on the PC, double-click the shortcut **Slurp** (`Slurp.lnk`) instead. It only
+   works from inside this folder: for the desktop or taskbar, make a shortcut of your own to
+   `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\your folder\Start.ps1"`.
+   Without the shortcut: right-click **Start.ps1** and choose **Run with PowerShell**. Or open PowerShell in the folder
    and type `powershell -ExecutionPolicy Bypass -File .\Start.ps1`.
 
 The app opens in a window of its own (Edge) and stops
@@ -35,7 +38,7 @@ then Ctrl+C, and choose **Paste copied page**. Files that need a sign-in themsel
 The app asks this repository for a newer version each time it opens. The button at the top left says **Up to date**, **Update
 available**, or **Check for updates** when it is not known. Nothing is installed by itself: choose **Update now** in Settings.
 
-- Only `app\`, `Start.cmd`, `Start.ps1`, `README.md` and `LICENSE` are replaced. The version you had is kept as a zip in `backups\` (the newest 5):
+- Only `app\`, `Start.cmd`, `Start.ps1`, `Slurp.lnk`, `README.md` and `LICENSE` are replaced. The version you had is kept as a zip in `backups\` (the newest 5):
   to go back, close the app and unzip one over the folder.
 - A copy that was just downloaded as a zip doesn't know its version, so it offers an update once.
 - From a command prompt: `Start.cmd -CheckUpdate` lists what's new, `Start.cmd -Update` installs it (`Start.ps1` takes the same).
@@ -50,4 +53,5 @@ available**, or **Check for updates** when it is not known. Nothing is installed
 | `app\ui\` | the page; `palettes.css` is the same file as in Lab Configurator |
 | `app\Updater.ps1` | finds and installs updates |
 | `app\Slurp.ps1` | finds links and downloads (used by the app). Also runs by itself, as a plain window that can sign in with a token or your Windows login |
+| `Slurp.lnk`, `tools\New-Shortcut.ps1` | the shortcut, and what made it |
 | `tests\test.mjs` | clicks through the real app: `node tests\test.mjs` |
