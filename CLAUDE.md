@@ -19,5 +19,7 @@ runs by itself as a plain window.
   a key with the app or commit one. `tests\example-key.asc` is made up.
 - A git checkout is never updated by the app. The copy people use is a folder without `.git`.
 - `app\ui\palettes.css` is the same file as in Lab Configurator, and `style.css` follows its look: change them there first.
+- The top bar is the same in all the user's apps (title, PC, permissions, Running as, updates, Help with a tour, Settings, Restart app, Quit); the
+  model is Workstation Configurator. No admin rights is plain "Standard user" here, never a warning. A new place or feature gets a step in `tour.js`.
 - One server thread: anything slow (scan, folder window, GitHub) goes through `Start-Waiting`, so downloads keep moving.
 - What belongs to this PC's browser (theme, folder, files at once) is in the cookie `slurp`: the port changes at each start.

@@ -1,4 +1,4 @@
-// Updates of the app itself: the button under the name, and Settings, Updates. GitHub is asked when a button is pressed, and
+// Updates of the app itself: the button in the top bar, and Settings, Updates. GitHub is asked when a button is pressed, and
 // by itself once each time the app is opened. Nothing is ever installed by itself. The same as in Lab Configurator.
 'use strict';
 let about = {}, updates = null, updateWork = '', updateNote = '', updateAt = 0;
@@ -10,11 +10,10 @@ const clock = () => new Date(updateAt).toTimeString().slice(0, 8);
 
 function drawUpdates() {
   const s = updateWork || !updates ? '' : updates.newer ? 'warn' : 'ok', b = $('updateButton');
-  show('updateButton', !about.checkout);
-  b.className = `small ${s}${about.checkout ? ' hidden' : ''}`;
+  b.className = `small ${s}`;
   b.replaceChildren(s === 'warn' ? pill('warn', '!', 'Update available') : s === 'ok' ? pill('ok', '\u2713', 'Up to date') : updateWork || 'Check for updates');
   b.title = updateNote || (updateAt ? `Checked at ${clock()}` : 'Not checked yet');
-  if (about.checkout) { $('updates').replaceChildren(formRow('This version', 'Git checkout, for developing the app', 'It is updated with git, not from here.')); return; }
+  if (about.checkout) { b.textContent = 'Git checkout'; b.title = 'This copy is updated with git'; $('updates').replaceChildren(formRow('This version', 'Git checkout, for developing the app', 'It is updated with git, not from here.')); return; }
   const list = updates && updates.newer ? updates.changes : [];
   $('updates').replaceChildren(formRow('This version', el('div', {},
     el('p', { id: 'appVersion' }, versionText(about.version)),
@@ -38,20 +37,14 @@ const installUpdate = guard(async () => {
   updateWork = 'Updating'; drawUpdates();
   try {
     await api('POST', '/api/update/install', { sha: updates.changes[0].sha });
-    const old = (await api('POST', '/api/restart', {})).pid;
-    // Until the server that took this one's place answers
-    for (let i = 0; i < 40; i++) {
-      await new Promise((r) => setTimeout(r, 500));
-      const now = await api('GET', '/api/ping').catch(() => null);
-      if (now && now.pid !== old) { location.reload(); return; }
-    }
-    throw new Error("Slurp didn't come back. Close this window and start it again.");
+    await restartServer();
   } catch (e) { updateWork = ''; drawUpdates(); throw e; }
 });
 
 // Stays where you are, unless there is something to show
 $('updateButton').addEventListener('click', async () => {
   if (updateWork) return;
+  if (about.checkout) { location.hash = 'settings'; return; }
   if (!updates || !updates.newer) await checkUpdates();
   if (updateNote || (updates && updates.newer)) location.hash = 'settings';
 });

@@ -25,6 +25,9 @@ when you close it. It updates itself from this page after that (see Updates). It
 Links missing? Some pages build them with JavaScript or need a sign-in. Open the page in your browser, press Ctrl+A
 then Ctrl+C, and choose **Paste copied page**. Files that need a sign-in themselves can't be downloaded this way.
 
+The bar at the top is always in view: the PC and account Slurp runs on, updates, **Help** (a short tour, which also starts by itself the
+first time), **Settings**, **Restart app** and **Quit**.
+
 ## Checking files
 
 Downloads are checked when they finish, if the page also had something to check them with. Slurp offers to get those files too.
@@ -58,7 +61,7 @@ Windows may ask the certificate's maker online for a missing certificate or whet
 
 ## Updates
 
-The app asks this repository for a newer version each time it opens. The button at the top left says **Up to date**, **Update
+The app asks this repository for a newer version each time it opens. The button in the top bar says **Up to date**, **Update
 available**, or **Check for updates** when it is not known. Nothing is installed by itself: choose **Update now** in Settings.
 
 - Only `app\`, `Start.cmd`, `Start.ps1`, `Slurp.lnk`, `README.md` and `LICENSE` are replaced. The version you had is kept as a zip in `backups\` (the newest 5):

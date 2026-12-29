@@ -53,7 +53,7 @@ input[type=checkbox], input[type=radio] { accent-color: var(--change); width: 16
 #app { flex: 1; min-height: 0; display: grid; grid-template-columns: 200px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
 
 #rail { background: var(--rail); border-right: 1px solid var(--line); display: flex; flex-direction: column; padding: 12px 8px; gap: 2px; min-height: 0; }
-.brand { font-weight: 700; font-size: 16px; color: var(--change); padding: 0 10px 8px; }
+.brand { font-weight: 700; font-size: var(--title); line-height: 1.2; color: var(--change); }
 #places { display: grid; gap: 2px; }
 a.place { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 5px; color: var(--text); text-decoration: none; }
 a.place:hover { background: var(--hover); } a.place[aria-current] { background: var(--sel); font-weight: 600; box-shadow: inset 4px 0 var(--change); }
@@ -103,7 +103,14 @@ table { border-collapse: collapse; width: 100%; } th { text-align: left; font-we
 
 
 /* Slurp's own */
-#updateButton { margin: 0 8px 8px; align-self: flex-start; border-radius: 12px; padding: 2px 11px; } #updateButton:has(.st) { padding-left: 6px; font-weight: 600; }
+/* The top bar, the same in all the apps. Only #detail scrolls, so it stays in view; when narrow it wraps. */
+.topbar { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; padding: 10px 20px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.machine { flex: 1 1 auto; display: flex; flex-wrap: wrap; gap: 2px 18px; font-size: var(--small); overflow-wrap: anywhere; }
+.topbar button[aria-current] { background: var(--sel); border-color: var(--text); font-weight: 600; }
+#tour { position: fixed; inset: 0; z-index: 20; } #tour svg { position: absolute; width: 100%; height: 100%; } #tour .shade { fill: rgb(0 0 0 / .55); }
+#tourRings div { position: absolute; border: 3px solid var(--change); border-radius: 8px; }
+#tourCard { position: absolute; width: min(430px, calc(100vw - 16px)); background: var(--panel); border: 1px solid var(--edge); border-radius: 10px; padding: 14px 18px; } #tourCard h2 { margin: 2px 0 8px; font-size: var(--box); color: var(--change); } #tourCard .row { margin: 14px 0 0; } #tourClose { margin-left: -10px; }
+#updateButton { border-radius: 12px; padding: 2px 11px; } #updateButton:has(.st) { padding-left: 6px; font-weight: 600; }
 #updateButton.ok { border-color: var(--ok); } #updateButton.warn { border-color: var(--warn); }
 .with, .ck { display: inline-flex; align-items: center; gap: 7px; } .with { flex-basis: 100%; }
 .found { padding: 8px 0; border-bottom: 1px solid var(--line); } .found:last-child { border: 0; } .found summary { cursor: pointer; display: flex; gap: 12px; align-items: center; } .found summary > .what { flex: 1; min-width: 0; overflow-wrap: anywhere; } .found summary::after { content: 'Details'; color: var(--muted); font-size: var(--small); }
@@ -116,5 +123,6 @@ table { border-collapse: collapse; width: 100%; } th { text-align: left; font-we
 table.links { table-layout: fixed; } .links td { vertical-align: middle; } .links th:first-child { width: 34px; } .links th:nth-child(3) { width: 90px; } .links td:first-child { padding-left: 8px; } .links tr:has(:checked) { background: var(--change-soft); } .links label { font-weight: 600; cursor: pointer; }
 .dl progress { width: 150px; height: 10px; accent-color: var(--change); } .dl .st { min-width: 120px; } .dl button { min-width: 64px; }
 .empty { padding: 12px 0; color: var(--muted); }
-@media (max-width: 700px) { #app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); } #rail { border-right: 0; border-bottom: 1px solid var(--line); flex-direction: row; flex-wrap: wrap; align-items: center; } .brand { padding: 0 10px; } #places { display: flex; } #job { margin: 0; } }
+@media (max-width: 700px) { #app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); } #rail { border-right: 0; border-bottom: 1px solid var(--line); flex-direction: row; flex-wrap: wrap; align-items: center; } #places { display: flex; } #job { margin: 0; } }
 .key { display: flex; align-items: center; gap: 12px; padding: 8px 0; } .key .what { flex: 1; min-width: 0; } .key .print { font: 13px/1.5 Consolas, monospace; overflow-wrap: anywhere; }
+.proof { display: grid; min-width: 130px; } .proof > .small { padding-left: calc(1.35 * var(--small)); white-space: nowrap; }

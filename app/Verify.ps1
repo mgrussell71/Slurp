@@ -258,15 +258,16 @@ function Read-Timestamp([byte[]]$data, [byte[]]$Covered) {
 
 # ---------------------------------------------------------------- one file
 
-# Sums: from Read-SumFile. Answers { name, state, text, details }: ok (signed, and it is known who by), sum (whole, not signed),
+# Sums: from Read-SumFile. Answers { name, state, text, details, proof }: ok (signed, and it is known who by), sum (whole, not signed),
 # part (something could not be confirmed), bad, or none (the file is not here).
-# details: [{ state, text }], everything that was looked at.
+# details: [{ state, text }], everything that was looked at. proof: in a few words, what an ok or sum stands on.
 function Test-Package([string]$Dir, [string]$Name, $Sums, $Shared) {
     $path = Join-Path $Dir $Name
     $details = New-Object Collections.ArrayList
     $say = { param($State, $Text) [void]$details.Add([ordered]@{ state = $State; text = $Text }) }
     $missing = ''    # the PGP key that would settle it
-    $answer = { param($State, $Text) [ordered]@{ name = $Name; state = $State; text = $Text; details = @($details); pgpKey = $missing } }
+    $answer = { param($State, $Text) [ordered]@{ name = $Name; state = $State; text = $Text; details = @($details); pgpKey = $missing
+            proof = @(if ($State -eq 'ok') { 'Signature valid'; if ($matched.Count) { 'Checksum valid' } else { 'No checksum' } } elseif ($State -eq 'sum' -and -not $isPgp) { 'No signature' }) } }
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
         & $say '' 'Download the file into this folder, then check again'
         return (& $answer 'none' 'Only its checksum or signature is in this folder')

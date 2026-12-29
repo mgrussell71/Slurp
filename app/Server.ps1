@@ -23,6 +23,8 @@ $Updater = Join-Path $PSScriptRoot 'Updater.ps1'
 $Verify = Join-Path $PSScriptRoot 'Verify.ps1'
 . $Verify
 $AppRoot = Split-Path $PSScriptRoot -Parent
+$Me = [Security.Principal.WindowsIdentity]::GetCurrent()
+$IsAdmin = (New-Object Security.Principal.WindowsPrincipal $Me).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 $UiDir = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot 'ui'))
 $ContentTypes = @{ '.html' = 'text/html; charset=utf-8'; '.js' = 'text/javascript; charset=utf-8'; '.css' = 'text/css; charset=utf-8'; '.svg' = 'image/svg+xml' }
 # Stops Windows PowerShell adding a byte-order mark to what curl reads
@@ -313,7 +315,7 @@ function Invoke-Request($Ctx) {
             if ($text) { $body = ConvertFrom-Json -InputObject $text }
         }
         switch ("$($req.HttpMethod) $path") {
-            'GET /api/app' { Send-Json $res 200 ([ordered]@{ folder = $Destination; version = (Get-AppVersion $AppRoot); checkout = (Test-Checkout $AppRoot); repo = $UpdateRepo }) }
+            'GET /api/app' { Send-Json $res 200 ([ordered]@{ pc = $env:COMPUTERNAME; user = $Me.Name; admin = $IsAdmin; folder = $Destination; version = (Get-AppVersion $AppRoot); checkout = (Test-Checkout $AppRoot); repo = $UpdateRepo }) }
             'GET /api/ping' { Send-Json $res 200 @{ pid = $PID } }
             'POST /api/page' { Set-Page ([string]$body.id) ([string]$body.was) ([bool]$body.open); Send-Json $res 200 @{ ok = $true } }
             'POST /api/scan' { $a = Get-WebAddress ([string]$body.address); Start-Waiting $Ctx 'scan' $ScanCode @($Engine, $a); $later = $true }

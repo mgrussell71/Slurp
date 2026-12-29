@@ -5,7 +5,7 @@ let checkTimer = 0, checkDrawn = '';
 
 const verdict = (s, word) => el('span', { class: `st ${VERDICT[s][0]}` }, el('i', { 'aria-hidden': 'true' }, VERDICT[s][1]), word ? el('span', {}, VERDICT[s][2]) : null);
 const foundRow = (i, open) => el('details', { class: 'found', open },
-  el('summary', {}, el('span', { class: 'what' }, el('b', {}, i.name), el('div', { class: 'muted small' }, i.text)), verdict(i.state, true)),
+  el('summary', {}, el('span', { class: 'what' }, el('b', {}, i.name), el('div', { class: 'muted small' }, i.text)), el('span', { class: 'proof' }, verdict(i.state, true), (i.proof || []).map((p) => el('span', { class: 'muted small' }, p)))),
   el('ul', {}, i.details.map((d) => el('li', {}, verdict(d.state), el('span', {}, d.text)))));
 
 function setCheck(v) {

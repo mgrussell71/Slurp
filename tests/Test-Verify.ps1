@@ -135,8 +135,8 @@ try {
     $r = Run 'pgp.tgz.asc.signed'; Check 'the signature file is called what it is' ($r.text -eq 'MD5 matches. This is the signature of pgp.tgz') $r
     $k = @(Read-PgpKeys $keyText.Vendor); Check 'a key is read' ($k.Count -eq 1 -and $k[0].print -eq $prints.Vendor -and $k[0].name -eq 'Example Vendor <Vendor@example.com>' -and -not $k[0].expires) $k
     Save-PgpKeys $keyText.Vendor
-    $r = Run 'pgp.tgz'; Check 'with its key added it passes' ($r.state -eq 'ok' -and $r.text -eq 'Signed with the PGP key of Example Vendor <Vendor@example.com>, SHA-256 matches') $r
-    $f = New-File 'pgp512.bin'; PgpSign 'pgp512.bin' 'Vendor' 'SHA512' 'asc'; $r = Run 'pgp512.bin'; Check 'SHA-512, no checksum' ($r.state -eq 'ok') $r
+    $r = Run 'pgp.tgz'; Check 'with its key added it passes' (($r.proof -join ',') -eq 'Signature valid,Checksum valid' -and $r.state -eq 'ok' -and $r.text -eq 'Signed with the PGP key of Example Vendor <Vendor@example.com>, SHA-256 matches') $r
+    $f = New-File 'pgp512.bin'; PgpSign 'pgp512.bin' 'Vendor' 'SHA512' 'asc'; $r = Run 'pgp512.bin'; Check 'SHA-512, no checksum' (($r.proof -join ',') -eq 'Signature valid,No checksum' -and $r.state -eq 'ok') $r
     $f = New-File 'pgpbad.bin'; PgpSign 'pgpbad.bin'; [IO.File]::AppendAllText($f, '!'); $r = Run 'pgpbad.bin'; Check 'a changed file fails' ($r.state -eq 'bad' -and $r.text -match 'PGP signature does not belong') $r
     $f = New-File 'pgpother.bin'; PgpSign 'pgpother.bin' 'Stranger'; $r = Run 'pgpother.bin'; Check 'another key is not a pass' ($r.state -eq 'part') $r
     $f = New-File 'pgpjunk.bin'; [IO.File]::WriteAllText("$f.asc", "-----BEGIN PGP SIGNATURE-----`n`nAAAA`n-----END PGP SIGNATURE-----"); $r = Run 'pgpjunk.bin'; Check 'an unreadable PGP signature is not a pass' ($r.state -eq 'part' -and $r.text -match 'could not be read') $r

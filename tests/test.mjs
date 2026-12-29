@@ -103,6 +103,19 @@ const shot = async (n) => { if (!process.env.SHOTS) return; fs.writeFileSync(pat
 try {
   await cdp('Runtime.enable'); await cdp('Log.enable'); await cdp('Page.enable'); await cdp('Page.navigate', { url });
   check('the page opens', await until(`typeof state==='object' && $('folder').value.length>3`));
+  check('the tour starts by itself the first time', await until(`!$('tour').classList.contains('hidden') && $('tourCount').textContent==='Step 1 of 8' && $('app').inert`)); await shot('tour.png');
+  const areas = []; for (let i = 0; i < 8; i++) { areas.push(await js(`$('tourRings').children.length`)); if (i === 4) await shot('tour5.png'); await click('tourNext'); }
+  check('its steps show their areas and it ends where it began', areas.join('') === '10121111' && await js(`$('tour').classList.contains('hidden') && !$('app').inert && location.hash==='#grab'`), areas.join(''));
+  await click('help'); check('Help starts it again', await js(`!$('tour').classList.contains('hidden')`)); await js(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))`);
+  const machine = await js(`$('machine').textContent`);
+  check('the bar says where it runs', machine.includes('PC ' + process.env.COMPUTERNAME) && /Standard user|Administrator/.test(machine) && machine.toLowerCase().endsWith('\\' + os.userInfo().username.toLowerCase()) && !await js(`!!document.querySelector('.topbar .warn')`));
+  const pid = await js(`api('GET','/api/ping').then(x=>x.pid)`); await js(`window.before = true`); await click('restart');
+  check('Restart app starts a new server and keeps the page', await until(`!window.before && typeof state==='object' && $('folder').value.length>3 && api('GET','/api/ping').then(x=>x.pid!==${pid},()=>false)`, 30), await js(`$('bannerText').textContent`));
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 480, height: 500, deviceScaleFactor: 1, mobile: false });
+  await js(`location.hash='settings'`); await sleep(200); await js(`$('detail').scrollTop=9999`);
+  check('the bar stays in view, and whole when narrow', await js(`$('detail').scrollTop>0 && [...document.querySelectorAll('.topbar > *')].every(e=>{const r=e.getBoundingClientRect();return r.top>=0&&r.left>=0&&r.right<=innerWidth&&r.height>0}) && document.documentElement.scrollWidth<=innerWidth`)); await shot('narrow.png');
+  await cdp('Emulation.clearDeviceMetricsOverride'); await js(`location.hash='grab'`);
+  check('the tour comes by itself only once', await js(`$('tour').classList.contains('hidden')`));
   check('without the token, no answer', (await fetch(origin + '/api/queue')).status === 401);
   check('files outside the page folder stay private', (await fetch(origin + '/..%5cServer.ps1')).status !== 200);
 
@@ -213,6 +226,7 @@ try {
   await shot('key.png'); await click('keySave');
   check('a key is added', await until(`$('keyList').textContent.includes('Example Vendor') && $('keyText').value===''`) && fs.readdirSync(path.join(root, 'keys')).length === 1);
   check('then the file passes', /Passed.*Example Vendor/.test(got = await result()), got);
+  check('and says under it what was valid', await js(`[...document.querySelectorAll('.found')].some(x=>/Passed\\s*Signature valid\\s*No checksum/.test(x.querySelector('.proof')?.textContent||''))`)); await shot('passed.png');
   fs.appendFileSync(pgpFile, '!'); check('and fails when it is changed', /Failed/.test(got = await result()), got);
 
   await js(`location.hash='settings'`); await js(`document.querySelector('input[name=theme][value=dark]').click()`); await js(`document.querySelector('input[value=midnight]').click()`);

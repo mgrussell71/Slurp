@@ -10,16 +10,21 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<header class="topbar">
+  <div class="brand">Slurp</div>
+  <div id="machine" class="machine"></div>
+  <button id="updateButton" class="small" aria-live="polite">Check for updates</button>
+  <button id="help" class="small" title="A short walk through Slurp, step by step">Help</button>
+  <button id="settings" class="small" title="Updates, PGP keys, downloads, and light or dark">Settings</button>
+  <button id="restart" class="small" title="Start Slurp again in this window">Restart app</button>
+  <button id="quit" class="small" title="Stop Slurp. Closing its window does the same.">Quit</button>
+</header>
 <div id="banner" class="banner hidden" role="alert"><span id="bannerText"></span><button id="bannerClose" class="small">Close</button></div>
 <div id="app">
-  <nav id="rail" aria-label="Slurp">
-    <div class="brand">Slurp</div>
-    <button id="updateButton" class="small hidden" aria-live="polite">Check for updates</button>
+  <nav id="rail" aria-label="Places">
     <div id="places"><a class="place" href="#grab">Grab links</a><a class="place" href="#downloads">Downloads <span class="n" id="dlCount"></span></a><a class="place" href="#check">Check files</a></div>
     <span class="gap"></span>
     <a id="job" class="hidden" href="#downloads"></a>
-    <a class="place" href="#settings">Settings</a>
-    <div class="row tight"><button id="quit" class="quiet">Quit</button></div>
   </nav>
   <main id="detail" tabindex="-1">
     <div class="pane" id="p-grab">
@@ -71,9 +76,9 @@
     </div>
     <div class="pane hidden" id="p-settings">
       <div class="head"><div class="t"><h1>Settings</h1><p class="muted">Changes are saved as you make them.</p></div></div>
-      <section><h2>Updates</h2><div id="updates"></div></section>
+      <section id="updatesBox"><h2>Updates</h2><div id="updates"></div></section>
       <section><h2>Downloads</h2><div class="f"><label for="atOnce">Files at once</label><div><select id="atOnce"></select></div></div></section>
-      <section>
+      <section id="keysBox">
         <h2>PGP keys</h2>
         <p class="muted small">For files signed with PGP (.asc). Add the public key of whoever signed them. Keys stay in this copy of Slurp, on this PC.</p>
         <div id="keyList" class="dl"></div>
@@ -91,9 +96,18 @@
     </div>
   </main>
 </div>
+<div id="tour" class="hidden">
+  <svg aria-hidden="true"><defs><mask id="tourMask"><rect width="100%" height="100%" fill="white"/><g id="tourHoles"></g></mask></defs><rect class="shade" width="100%" height="100%" mask="url(#tourMask)"/></svg>
+  <div id="tourRings"></div>
+  <div id="tourCard" role="dialog" aria-modal="true" aria-labelledby="tourTitle" aria-describedby="tourText">
+    <div id="tourCount" class="muted small"></div><h2 id="tourTitle"></h2><p id="tourText"></p>
+    <div class="row"><button id="tourClose" class="quiet">Close the tour</button><span class="gap"></span><button id="tourBack">Back</button><button id="tourNext" class="strong">Next</button></div>
+  </div>
+</div>
 <script src="app.js"></script>
 <script src="check.js"></script>
 <script src="keys.js"></script>
 <script src="update.js"></script>
+<script src="tour.js"></script>
 </body>
 </html>

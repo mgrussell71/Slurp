@@ -210,14 +210,37 @@ function readRoute() {
   const to = ['downloads', 'check', 'settings'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'grab';
   for (const p of ['grab', 'downloads', 'check', 'settings']) show(`p-${p}`, p === to);
   document.querySelectorAll('a.place').forEach((a) => { if (a.getAttribute('href') === `#${to}`) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  if (to === 'settings') $('settings').setAttribute('aria-current', 'page'); else $('settings').removeAttribute('aria-current');
 }
 window.addEventListener('hashchange', readRoute);
 $('bannerClose').addEventListener('click', () => banner());
+$('settings').addEventListener('click', () => { location.hash = 'settings'; });
+// Where the app is running. Slurp never needs administrator rights, so going without is no warning.
+const drawMachine = (app) => $('machine').replaceChildren(
+  el('span', { title: 'The PC Slurp runs on' }, el('span', { class: 'muted' }, 'PC '), app.pc),
+  app.admin ? el('span', { class: 'st ok', title: 'Slurp was started as administrator. It does not need that.' }, el('i', { 'aria-hidden': 'true' }, '\u2713'), 'Administrator') : el('span', { class: 'muted', title: 'Slurp needs no administrator rights' }, 'Standard user'),
+  el('span', { title: 'The Windows account Slurp runs as' }, el('span', { class: 'muted' }, 'Running as '), app.user));
 const downloading = () => state.queue.items.some(active);
 $('quit').addEventListener('click', guard(async () => {
   if (downloading() && !confirm('Downloads are still running. Stop them and quit? You can resume later.')) return;
   await api('POST', '/api/shutdown'); state.quit = true;
   document.body.replaceChildren(el('main', { class: 'pane' }, el('p', {}, 'Slurp has stopped. You can close this window.')));
+}));
+// Another server takes this one's place, on the same port. state.quit: leaving on purpose, so nothing asks again.
+async function restartServer() {
+  const old = (await api('POST', '/api/restart', {})).pid;
+  state.quit = true;
+  for (let i = 0; i < 40; i++) {
+    await new Promise((r) => setTimeout(r, 500));
+    const now = await api('GET', '/api/ping').catch(() => null);
+    if (now && now.pid !== old) { location.reload(); return; }
+  }
+  throw new Error("Slurp didn't come back. Close this window and start it again.");
+}
+$('restart').addEventListener('click', guard(async () => {
+  if ((downloading() || $('checkGo').disabled) && !confirm('Slurp is still downloading or checking files. Stop that and restart? Download the same links again to go on where they stopped.')) return;
+  $('restart').disabled = true; $('restart').textContent = 'Restarting';
+  try { await restartServer(); } catch (e) { $('restart').disabled = false; $('restart').textContent = 'Restart app'; throw e; }
 }));
 window.addEventListener('beforeunload', (e) => { if (!state.quit && downloading()) e.preventDefault(); });
 
@@ -234,10 +257,12 @@ sayPage(true);
 readRoute();
 guard(async () => {
   const app = await api('GET', '/api/app');
+  drawMachine(app);
   $('folder').value = prefs.get('folder') || app.folder;
   startUpdates(app);
   startCheck();
   setKeys(await api('GET', '/api/keys'));
   await api('POST', '/api/queue/atonce', { count: prefs.get('atOnce', 3) });
   setQueue(await api('GET', '/api/queue'));
+  if (!prefs.get('tourSeen')) startTour();
 })();
