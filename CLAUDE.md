@@ -1,0 +1,16 @@
+# Slurp - notes for Claude
+
+Lists the links on a web page and downloads the ones picked. `Start.cmd` -> `app\Launch.ps1` -> `app\Server.ps1` (hidden localhost
+server) + `app\ui\` (plain HTML/JS, no build step). `app\Slurp.ps1` finds links and downloads through Windows' curl.exe; it also
+runs by itself as a plain window.
+
+- Must work without admin rights, an installer, plugins or anything from the internet except the pages asked for and updates.
+- PowerShell files stay ASCII and run on Windows PowerShell 5.1.
+- **This repo is public.** Never commit names, emails, user paths, PC names, IP addresses or real links.
+- **Every push to `main` that changes `app\` is a release** offered to installed copies (`app\Updater.ps1`), with the commit's first
+  line as "what's new": write it for the person using the app, and run `node tests\test.mjs` first. Everything the app needs lives in
+  `app\`, or in `$ReleaseTop`: a change elsewhere reaches nobody. Commit or push only when asked.
+- A git checkout is never updated by the app. The copy people use is a folder without `.git`.
+- `app\ui\palettes.css` is the same file as in Lab Configurator, and `style.css` follows its look: change them there first.
+- One server thread: anything slow (scan, folder window, GitHub) goes through `Start-Waiting`, so downloads keep moving.
+- What belongs to this PC's browser (theme, folder, files at once) is in the cookie `slurp`: the port changes at each start.

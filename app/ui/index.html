@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Slurp</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<script src="theme.js"></script>
+<link rel="stylesheet" href="palettes.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="banner" class="banner hidden" role="alert"><span id="bannerText"></span><button id="bannerClose" class="small">Close</button></div>
+<div id="app">
+  <nav id="rail" aria-label="Slurp">
+    <div class="brand">Slurp</div>
+    <button id="updateButton" class="small hidden" aria-live="polite">Check for updates</button>
+    <div id="places"><a class="place" href="#grab">Grab links</a><a class="place" href="#downloads">Downloads <span class="n" id="dlCount"></span></a></div>
+    <span class="gap"></span>
+    <a id="job" class="hidden" href="#downloads"></a>
+    <a class="place" href="#settings">Settings</a>
+    <div class="row tight"><button id="quit" class="quiet">Quit</button></div>
+  </nav>
+  <main id="detail" tabindex="-1">
+    <div class="pane" id="p-grab">
+      <div class="head"><div class="t"><h1>Grab links</h1></div></div>
+      <section>
+        <h2>Page</h2>
+        <form class="row" id="scanForm">
+          <input id="address" class="grow" aria-label="Page address" placeholder="https://example.com/files/" autocomplete="off" spellcheck="false">
+          <button class="strong" id="scan">Scan page</button>
+          <button type="button" id="paste">Paste copied page</button>
+        </form>
+        <p class="muted small">Links missing? Some pages build them with JavaScript or need a sign-in. Open the page in your browser, press Ctrl+A then Ctrl+C, and choose Paste copied page.</p>
+      </section>
+      <section id="linkBox" class="hidden">
+        <div class="sh"><h2>Links</h2><span class="small" id="linkCount" aria-live="polite"></span><span class="gap"></span><button class="small" id="checkAll">Check all shown</button><button class="small" id="checkNone">Uncheck all</button></div>
+        <div class="row"><span id="types" class="chips" role="group" aria-label="Show only these types"></span></div>
+        <div class="row">
+          <input id="include" class="grow" aria-label="Include" placeholder="Include, like *.pdf;*.iso" autocomplete="off" spellcheck="false">
+          <input id="exclude" class="grow" aria-label="Exclude" placeholder="Exclude, like *beta*" autocomplete="off" spellcheck="false">
+        </div>
+        <table class="links"><thead><tr><th><span class="hidden">Get</span></th><th>File</th><th>Type</th><th>Address</th></tr></thead><tbody id="links"></tbody></table>
+        <p id="noLinks" class="empty hidden"></p>
+      </section>
+      <div class="bar stick">
+        <label for="folder">Save to</label><input id="folder" class="grow" autocomplete="off" spellcheck="false">
+        <button id="browse">Browse</button><button class="change" id="download" disabled>Download</button>
+      </div>
+    </div>
+    <div class="pane hidden" id="p-downloads">
+      <div class="head"><div class="t"><h1>Downloads</h1><p class="muted" id="dlSummary"></p></div>
+        <button id="stop">Stop</button><button id="retryAll">Retry all</button><button id="clear">Clear finished</button><button id="open">Open folder</button></div>
+      <section><h2>Files</h2><div id="dlList" class="dl"></div><p id="dlNone" class="empty">Nothing yet. Check some links on Grab links and choose Download.</p></section>
+    </div>
+    <div class="pane hidden" id="p-settings">
+      <div class="head"><div class="t"><h1>Settings</h1><p class="muted">Changes are saved as you make them.</p></div></div>
+      <section><h2>Updates</h2><div id="updates"></div></section>
+      <section><h2>Downloads</h2><div class="f"><label for="atOnce">Files at once</label><div><select id="atOnce"></select></div></div></section>
+      <section><h2>Appearance</h2><div id="looks"></div></section>
+    </div>
+  </main>
+</div>
+<script src="app.js"></script>
+<script src="update.js"></script>
+</body>
+</html>

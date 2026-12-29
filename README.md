@@ -1,0 +1,51 @@
+# Slurp
+
+Lists every link on a web page, lets you filter them, and downloads the ones you pick, several at a time.
+Works like DownThemAll, without a browser plugin, an installer or admin rights.
+
+## Start
+
+1. On this page, choose **Code**, then **Download ZIP**, and unzip it to a folder of your own.
+2. Double-click **Start.cmd** in it. If Windows asks whether you trust the file, that is because it was downloaded.
+
+The app opens in a window of its own (Edge) and stops
+when you close it. It updates itself from this page after that (see Updates). It needs Windows 10 (1803) or later.
+
+## Use
+
+1. Type the page's address and choose **Scan page**.
+2. Pick types (pdf, iso) or type a filter like `*.pdf;*.iso`, then check the files you want.
+3. Choose **Download**.
+
+Links missing? Some pages build them with JavaScript or need a sign-in. Open the page in your browser, press Ctrl+A
+then Ctrl+C, and choose **Paste copied page**. Files that need a sign-in themselves can't be downloaded this way.
+
+## Good to know
+
+- Stopped or closed halfway? Download the same link to the same folder again and it goes on where it stopped, if the
+  website allows that. Until then the folder holds an `slurp_....part` file.
+- A file whose name is already in the folder is not downloaded again, even if the website has a newer one.
+- If you also download `name.sha256`, the file `name` is checked against it.
+- The app runs on Windows PowerShell. A PC where IT blocks scripts will block it too.
+
+## Updates
+
+The app asks this repository for a newer version each time it opens. The button at the top left says **Up to date**, **Update
+available**, or **Check for updates** when it is not known. Nothing is installed by itself: choose **Update now** in Settings.
+
+- Only `app\`, `Start.cmd`, `README.md` and `LICENSE` are replaced. The version you had is kept as a zip in `backups\` (the newest 5):
+  to go back, close the app and unzip one over the folder.
+- A copy that was just downloaded as a zip doesn't know its version, so it offers an update once.
+- From a command prompt: `Start.cmd -CheckUpdate` lists what's new, `Start.cmd -Update` installs it.
+- A git checkout is never updated by the app: use `git pull`.
+
+## What is where
+
+| | |
+|---|---|
+| `Start.cmd`, `app\Launch.ps1` | start the app |
+| `app\Server.ps1` | the local server, only reachable from this PC |
+| `app\ui\` | the page; `palettes.css` is the same file as in Lab Configurator |
+| `app\Updater.ps1` | finds and installs updates |
+| `app\Slurp.ps1` | finds links and downloads (used by the app). Also runs by itself, as a plain window that can sign in with a token or your Windows login |
+| `tests\test.mjs` | clicks through the real app: `node tests\test.mjs` |

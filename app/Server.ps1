@@ -1,0 +1,369 @@
+<#
+.SYNOPSIS
+    Slurp - local API and page server.
+.DESCRIPTION
+    Started by Launch.ps1 as the person at the keyboard. Serves the page and a JSON API on http://localhost:<Port>/
+    only; every /api/ call must carry the X-Token header. Finding links and downloading is done by the functions of
+    Slurp.ps1, updates by those of Updater.ps1. Windows PowerShell 5.1 compatible. Keep this file ASCII-only.
+#>
+param(
+    [Parameter(Mandatory = $true)][int]$Port,
+    [Parameter(Mandatory = $true)][string]$Token,
+    [int]$IdleMinutes = 0,
+    [int]$CloseSeconds = 10,    # stop this long after the last open page closed
+    [string]$OpenPages = '',    # a restart: the pages that were open
+    [string]$UpdateApi = 'https://api.github.com'
+)
+
+$ErrorActionPreference = 'Stop'
+$Engine = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot 'Slurp.ps1'))
+. $Engine
+$Updater = Join-Path $PSScriptRoot 'Updater.ps1'
+. $Updater -Api $UpdateApi
+$AppRoot = Split-Path $PSScriptRoot -Parent
+$UiDir = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot 'ui'))
+$ContentTypes = @{ '.html' = 'text/html; charset=utf-8'; '.js' = 'text/javascript; charset=utf-8'; '.css' = 'text/css; charset=utf-8'; '.svg' = 'image/svg+xml' }
+# Stops Windows PowerShell adding a byte-order mark to what curl reads
+try { [Console]::InputEncoding = [Text.Encoding]::ASCII } catch { }
+Add-Type -AssemblyName System.Windows.Forms
+
+$script:Running = $true
+$script:Restart = $false    # start a new server on the same port and token after this one stops
+$script:UpdateCheck = $null    # what GitHub said last; each opening of the app starts a new server, which asks once
+$script:LastSeen = Get-Date
+$script:Pages = @{}
+foreach ($p in ($OpenPages -split '\+')) { if ($p -match '^[0-9a-f]{16}$') { $script:Pages[$p] = $true } }
+$script:LeftAt = $null
+$script:Queue = New-Object Collections.ArrayList
+$script:NextId = 1
+$script:AtOnce = 3
+$script:Hash = $null
+$script:Waiting = New-Object Collections.ArrayList    # requests answered when their background work is done
+$script:LastStep = [DateTime]::MinValue
+
+function Stop-Input([string]$Text) { throw (New-Object ArgumentException $Text) }
+
+# ---------------------------------------------------------------- answers
+
+function Send-Bytes($Response, [int]$Status, [byte[]]$Bytes, [string]$ContentType) {
+    $Response.StatusCode = $Status
+    $Response.ContentType = $ContentType
+    $Response.Headers['Cache-Control'] = 'no-store'
+    $Response.Headers['X-Content-Type-Options'] = 'nosniff'
+    $Response.ContentLength64 = $Bytes.Length
+    $Response.OutputStream.Write($Bytes, 0, $Bytes.Length)
+}
+
+function Send-Json($Response, [int]$Status, $Object) {
+    Send-Bytes $Response $Status ([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $Object -Depth 6 -Compress))) 'application/json; charset=utf-8'
+}
+
+function Send-Static($Request, $Response) {
+    $rel = [Uri]::UnescapeDataString($Request.Url.AbsolutePath).TrimStart('/')
+    if (-not $rel) { $rel = 'index.html' }
+    $full = [IO.Path]::GetFullPath((Join-Path $UiDir $rel))
+    if (-not $full.StartsWith($UiDir + '\', [StringComparison]::OrdinalIgnoreCase) -or -not (Test-Path -LiteralPath $full -PathType Leaf)) {
+        Send-Bytes $Response 404 ([Text.Encoding]::UTF8.GetBytes('Not found')) 'text/plain'; return
+    }
+    $type = $ContentTypes[[IO.Path]::GetExtension($full).ToLowerInvariant()]
+    if (-not $type) { $type = 'application/octet-stream' }
+    if ($full.EndsWith('.html')) { $Response.Headers['Content-Security-Policy'] = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:" }
+    Send-Bytes $Response 200 ([IO.File]::ReadAllBytes($full)) $type
+}
+
+# Runs a script on a thread of its own; the request is answered when it ends, so downloads and other calls go on.
+function Start-Waiting($Ctx, [string]$Kind, [string]$Code, [object[]]$Arguments) {
+    $rs = [RunspaceFactory]::CreateRunspace()
+    $rs.ApartmentState = 'STA'; $rs.ThreadOptions = 'ReuseThread'
+    $rs.Open()
+    $ps = [PowerShell]::Create(); $ps.Runspace = $rs
+    [void]$ps.AddScript($Code)
+    foreach ($a in $Arguments) { [void]$ps.AddArgument($a) }
+    [void]$script:Waiting.Add(@{ Ctx = $Ctx; Kind = $Kind; Shell = $ps; Space = $rs; Wait = $ps.BeginInvoke() })
+}
+
+function Step-Waiting {
+    foreach ($w in @($script:Waiting | Where-Object { $_.Wait.IsCompleted })) {
+        $script:Waiting.Remove($w)
+        try {
+            try {
+                $out = @($w.Shell.EndInvoke($w.Wait))
+                if ($w.Kind -eq 'check') { $script:UpdateCheck = $out[0] }
+                Send-Json $w.Ctx.Response 200 $out[0]
+            }
+            catch {
+                $e = $_.Exception
+                while ($e.InnerException) { $e = $e.InnerException }
+                Send-Json $w.Ctx.Response 400 @{ error = $e.Message }
+            }
+        } catch { }    # the page is gone
+        finally { try { $w.Ctx.Response.Close() } catch { }; $w.Shell.Dispose(); $w.Space.Dispose() }
+    }
+}
+
+# ---------------------------------------------------------------- updates
+
+$CheckCode = 'param($Updater, $Api, $Root) $ErrorActionPreference = "Stop"; . $Updater -Api $Api; Get-Updates $Root'
+$InstallCode = 'param($Updater, $Api, $Root, $Sha) $ErrorActionPreference = "Stop"; . $Updater -Api $Api; Install-Update $Root $Sha'
+
+function Test-Waiting([string]$Kind) { [bool]@($script:Waiting | Where-Object { $_.Kind -eq $Kind }).Count }
+# The files are being replaced: nothing may start, and the app may not stop
+function Assert-NotInstalling { if (Test-Waiting 'install') { Stop-Input 'Slurp is being updated. Wait a moment.' } }
+
+# ---------------------------------------------------------------- links
+
+# What the page needs to know of each link. Also used on the scan's own thread.
+$LinksView = @'
+function Get-LinksView([string[]]$Links, [string]$Address) {
+    $rows = foreach ($i in (New-LinkItems $Links)) {
+        $file = Test-IsFile $i.Url
+        [ordered]@{ name = $i.Name; url = $i.Url; file = $file; type = $(if ($file) { [IO.Path]::GetExtension(([Uri]$i.Url).AbsolutePath).TrimStart('.').ToLowerInvariant() } else { 'page' }) }
+    }
+    [ordered]@{ address = $Address; links = @($rows) }
+}
+'@
+. ([scriptblock]::Create($LinksView))
+
+$ScanCode = "param(`$Engine, `$Address)`n`$ErrorActionPreference = 'Stop'`n. `$Engine`n$LinksView`nGet-LinksView @(Get-PageLinks `$Address `$null) `$Address"
+
+$BrowseCode = @'
+param($Start)
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+[Windows.Forms.Application]::EnableVisualStyles()
+# An owner that stays on top, or the dialog opens behind the app
+$owner = New-Object Windows.Forms.Form -Property @{ TopMost = $true; ShowInTaskbar = $false; Opacity = 0; FormBorderStyle = 'None'; StartPosition = 'CenterScreen'; Width = 1; Height = 1 }
+$dlg = New-Object Windows.Forms.FolderBrowserDialog
+$dlg.Description = 'Save downloads to'
+while ($Start -and -not (Test-Path -LiteralPath $Start)) { $Start = Split-Path $Start -Parent }
+if ($Start) { $dlg.SelectedPath = $Start }
+$owner.Show(); $owner.Activate()
+$r = $dlg.ShowDialog($owner)
+$owner.Dispose()
+@{ folder = $(if ($r -eq 'OK') { $dlg.SelectedPath } else { '' }) }
+'@
+
+function Get-WebAddress([string]$Text) {
+    $a = $Text.Trim()
+    if ($a -and $a -notmatch '^[a-z][a-z0-9+.-]*://') { $a = "https://$a" }
+    $u = $null
+    if (-not [Uri]::TryCreate($a, [UriKind]::Absolute, [ref]$u) -or $u.Scheme -notin 'http', 'https') { Stop-Input 'Enter a web address that starts with http:// or https://' }
+    $u.AbsoluteUri
+}
+
+# Links of what was copied: a page (Ctrl+A, Ctrl+C in a browser) or plain text with addresses in it
+function Get-ClipboardView {
+    $html = [Windows.Forms.Clipboard]::GetText([Windows.Forms.TextDataFormat]::Html)
+    $src = ''
+    if ($html) {
+        if ($html -match '(?m)^SourceURL:(https?://\S+)') { $src = $Matches[1] }
+        $links = @(Get-LinksFromHtml $html $src)
+    }
+    if (-not $html -or -not $links.Count) { $links = @(Get-LinksFromText ([Windows.Forms.Clipboard]::GetText())) }
+    if (-not $links.Count) { Stop-Input 'There are no links in what you copied. In your browser, press Ctrl+A then Ctrl+C on the page first.' }
+    Get-LinksView $links $src
+}
+
+# ---------------------------------------------------------------- downloads
+
+function Get-Folder([string]$Text) {
+    $f = $Text.Trim().Trim('"')
+    if ($f -notmatch '^([A-Za-z]:[\\/]|\\\\[^\\]+\\[^\\]+)') { Stop-Input 'Enter a full folder path, like D:\Downloads.' }
+    try { [IO.Path]::GetFullPath($f) } catch { Stop-Input 'That folder name is not allowed by Windows.' }
+}
+
+function Test-Active($Item) { $Item.Status -in 'Queued', 'Downloading' }
+
+function Add-Downloads([string]$Folder, $Wanted) {
+    Assert-NotInstalling
+    $dir = Get-Folder $Folder
+    if (-not @($Wanted).Count) { Stop-Input 'Check at least one link.' }
+    $new = foreach ($w in @($Wanted)) {
+        $u = Get-WebAddress ([string]$w.url)
+        $n = [string]$w.name
+        if (-not $n -or $n.Length -gt 200 -or $n -match '[\x00-\x1f<>:"/\\|?*]' -or $n -match '[. ]$') { Stop-Input "Not a usable file name: $n" }
+        @{ Url = $u; Name = $n }
+    }
+    try { [void][IO.Directory]::CreateDirectory($dir) } catch { Stop-Input "Can't use that folder. $($_.Exception.InnerException.Message)" }
+    foreach ($w in $new) {
+        $here = @($script:Queue | Where-Object { $_.Folder -eq $dir })
+        # The same address twice at once would write to the same part file
+        $same = @($here | Where-Object { $_.Url -ceq $w.Url })
+        if (@($same | Where-Object { Test-Active $_ }).Count) { continue }
+        foreach ($s in $same) { if (-not $script:Hash -or $script:Hash.Item -ne $s) { $script:Queue.Remove($s) } }
+        $name = $w.Name; $n = 2
+        while (@($here | Where-Object { $_.Name -eq $name -and $_.Url -cne $w.Url -and (Test-Active $_) }).Count) {
+            $name = '{0} ({1}){2}' -f [IO.Path]::GetFileNameWithoutExtension($w.Name), $n++, [IO.Path]::GetExtension($w.Name)
+        }
+        $item = New-LinkItem $w.Url $name
+        $item.Folder = $dir; $item.Status = 'Queued'
+        $item | Add-Member -NotePropertyMembers @{ Id = $script:NextId++; Checked = $false }
+        [void]$script:Queue.Add($item)
+    }
+}
+
+# Compares one finished file at a time with its .sha256, on another thread
+function Step-Hash {
+    if ($script:Hash) {
+        if (-not $script:Hash.Wait.IsCompleted) { return }
+        $i = $script:Hash.Item
+        $actual = ''
+        try { $actual = "$($script:Hash.Shell.EndInvoke($script:Hash.Wait))" } catch { }
+        if (-not $actual) { $i.Note = 'SHA-256 could not be checked' }
+        elseif ($actual -eq $script:Hash.Expected) { $i.Note = 'SHA-256 matches' }
+        else { $i.Status = 'Failed'; $i.Note = 'SHA-256 does not match. Delete the file, then retry.' }
+        $script:Hash.Shell.Dispose(); $script:Hash = $null
+    }
+    foreach ($i in $script:Queue) {
+        if ($i.Status -ne 'Done' -or $i.Checked) { continue }
+        $i.Checked = $true
+        $want = Get-ExpectedHash $i
+        if (-not $want) { continue }
+        $ps = [PowerShell]::Create()
+        [void]$ps.AddScript('param($p) (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash').AddArgument((Join-Path $i.Folder $i.Name))
+        $i.Note = 'Checking SHA-256'
+        $script:Hash = @{ Shell = $ps; Item = $i; Expected = $want; Wait = $ps.BeginInvoke() }
+        return
+    }
+}
+
+function Step-Queue {
+    if (([DateTime]::UtcNow - $script:LastStep).TotalMilliseconds -lt 200) { return }
+    $script:LastStep = [DateTime]::UtcNow
+    foreach ($i in @($script:Queue | Where-Object { $_.Status -eq 'Downloading' })) {
+        try { Update-LinkItem $i } catch { Stop-LinkItem $i; $i.Status = 'Failed'; $i.Note = $_.Exception.Message }
+    }
+    $running = @($script:Queue | Where-Object { $_.Status -eq 'Downloading' }).Count
+    foreach ($i in @($script:Queue | Where-Object { $_.Status -eq 'Queued' })) {
+        if ($running -ge $script:AtOnce) { break }
+        try { Start-LinkItem $i $i.Folder $null } catch { $i.Status = 'Failed'; $i.Note = $_.Exception.Message }
+        if ($i.Status -eq 'Downloading') { $running++ }
+    }
+    # A .sha256 may come after its file, so checking waits for the downloads
+    if (-not @($script:Queue | Where-Object { Test-Active $_ }).Count) { Step-Hash }
+}
+
+function Stop-Downloads { foreach ($i in @($script:Queue)) { if (Test-Active $i) { Stop-LinkItem $i } } }
+
+function Restart-Downloads([int]$Id) {
+    Assert-NotInstalling
+    foreach ($i in $script:Queue) {
+        if ($i.Status -in 'Failed', 'Stopped' -and ($Id -eq 0 -or $i.Id -eq $Id)) { $i.Status = 'Queued'; $i.Note = ''; $i.Got = [long]0; $i.Restarted = $false; $i.Checked = $false }
+    }
+}
+
+function Clear-Downloads {
+    foreach ($i in @($script:Queue)) { if (-not (Test-Active $i) -and (-not $script:Hash -or $script:Hash.Item -ne $i)) { $script:Queue.Remove($i) } }
+}
+
+function Get-QueueView {
+    $rows = foreach ($i in $script:Queue) { [ordered]@{ id = $i.Id; name = $i.Name; url = $i.Url; folder = $i.Folder; status = $i.Status; note = $i.Note; size = $i.Size; got = $i.Got } }
+    [ordered]@{ items = @($rows); busy = [bool](@($script:Queue | Where-Object { Test-Active $_ }).Count -or $script:Hash) }
+}
+
+# ---------------------------------------------------------------- requests
+
+# A page says when it opens, every few minutes while open, and when it closes. was: the id it had before a reload.
+function Set-Page([string]$Id, [string]$Was, [bool]$Open) {
+    if ($Id -notmatch '^[0-9a-f]{16}$') { return }
+    if ($Was) { $script:Pages.Remove($Was) }
+    if ($Open) { $script:Pages[$Id] = $true; $script:LeftAt = $null; return }
+    $script:Pages.Remove($Id)
+    if (-not $script:Pages.Count) { $script:LeftAt = Get-Date }
+}
+
+function Invoke-Request($Ctx) {
+    $req = $Ctx.Request; $res = $Ctx.Response
+    $later = $false
+    try {
+        $path = $req.Url.AbsolutePath
+        if (-not $path.StartsWith('/api/')) { Send-Static $req $res; return }
+        if ($req.Headers['X-Token'] -cne $Token) { Send-Json $res 401 @{ error = 'This page is from an earlier start. Open Slurp again with Start.cmd.' }; return }
+        $body = $null
+        if ($req.HasEntityBody) {
+            $sr = New-Object IO.StreamReader($req.InputStream, [Text.Encoding]::UTF8)
+            $text = $sr.ReadToEnd(); $sr.Close()
+            if ($text) { $body = ConvertFrom-Json -InputObject $text }
+        }
+        switch ("$($req.HttpMethod) $path") {
+            'GET /api/app' { Send-Json $res 200 ([ordered]@{ folder = $Destination; version = (Get-AppVersion $AppRoot); checkout = (Test-Checkout $AppRoot); repo = $UpdateRepo }) }
+            'GET /api/ping' { Send-Json $res 200 @{ pid = $PID } }
+            'POST /api/page' { Set-Page ([string]$body.id) ([string]$body.was) ([bool]$body.open); Send-Json $res 200 @{ ok = $true } }
+            'POST /api/scan' { $a = Get-WebAddress ([string]$body.address); Start-Waiting $Ctx 'scan' $ScanCode @($Engine, $a); $later = $true }
+            'POST /api/paste' { Send-Json $res 200 (Get-ClipboardView) }
+            'POST /api/browse' {
+                if (@($script:Waiting | Where-Object { $_.Kind -eq 'browse' }).Count) { Stop-Input 'The folder window is already open.' }
+                $f = ''; try { $f = Get-Folder ([string]$body.folder) } catch { }
+                Start-Waiting $Ctx 'browse' $BrowseCode @($f); $later = $true
+            }
+            'POST /api/open' {
+                $f = Get-Folder ([string]$body.folder)
+                if (-not (Test-Path -LiteralPath $f -PathType Container)) { Stop-Input 'That folder does not exist yet. It is made when you download.' }
+                Start-Process explorer.exe -ArgumentList "`"$f`""; Send-Json $res 200 @{ ok = $true }
+            }
+            'POST /api/download' { Add-Downloads ([string]$body.folder) $body.items; Send-Json $res 200 (Get-QueueView) }
+            'GET /api/queue' { Send-Json $res 200 (Get-QueueView) }
+            'POST /api/queue/atonce' { $script:AtOnce = [Math]::Max(1, [Math]::Min(8, [int]$body.count)); Send-Json $res 200 @{ ok = $true } }
+            'POST /api/queue/stop' { Stop-Downloads; Send-Json $res 200 (Get-QueueView) }
+            'POST /api/queue/retry' { Restart-Downloads ([int]$body.id); Send-Json $res 200 (Get-QueueView) }
+            'POST /api/queue/clear' { Clear-Downloads; Send-Json $res 200 (Get-QueueView) }
+            'POST /api/update/check' {
+                # auto: the page asks by itself when it opens; GitHub is asked once each time the app starts
+                if ($body.auto -and $script:UpdateCheck) { Send-Json $res 200 $script:UpdateCheck }
+                else { Assert-NotInstalling; Start-Waiting $Ctx 'check' $CheckCode @($Updater, $UpdateApi, $AppRoot); $later = $true }
+            }
+            'POST /api/update/install' {
+                Assert-NotInstalling
+                if (@($script:Queue | Where-Object { Test-Active $_ }).Count) { Stop-Input 'Downloads are still running. Stop them or let them finish, then update.' }
+                Start-Waiting $Ctx 'install' $InstallCode @($Updater, $UpdateApi, $AppRoot, [string]$body.sha); $later = $true
+            }
+            'POST /api/restart' { Assert-NotInstalling; $script:Restart = $true; $script:Running = $false; Send-Json $res 200 @{ pid = $PID } }
+            'POST /api/shutdown' { Assert-NotInstalling; $script:Running = $false; Send-Json $res 200 @{ ok = $true } }
+            default { Send-Json $res 404 @{ error = "No such endpoint: $($req.HttpMethod) $path" } }
+        }
+    }
+    catch {
+        $code = if ($_.Exception -is [ArgumentException]) { 400 } else { 500 }
+        Write-Host "$code $($req.HttpMethod) $($req.Url.AbsolutePath): $($_.Exception.Message)"
+        try { Send-Json $res $code @{ error = $_.Exception.Message } } catch { }
+    }
+    finally { if (-not $later) { try { $res.Close() } catch { } } }
+}
+
+# ---------------------------------------------------------------- main loop
+
+# After a restart the previous server may still be letting go of the port: retry for a few seconds
+for ($try = 1; ; $try++) {
+    $listener = New-Object System.Net.HttpListener
+    $listener.Prefixes.Add("http://localhost:$Port/")
+    try { $listener.Start(); break }
+    catch { if ($try -ge 20) { throw }; $listener.Close(); Start-Sleep -Milliseconds 500 }
+}
+Write-Host "Slurp on http://localhost:$Port/, process $PID"
+try {
+    while ($script:Running) {
+        $task = $listener.GetContextAsync()
+        while (-not $task.AsyncWaitHandle.WaitOne(200)) {
+            Step-Queue; Step-Waiting
+            if (Test-Waiting 'install') { continue }
+            $active = @($script:Queue | Where-Object { Test-Active $_ }).Count
+            if ($IdleMinutes -gt 0 -and -not $active -and ((Get-Date) - $script:LastSeen).TotalMinutes -ge $IdleMinutes) { $script:Running = $false; break }
+            if ($script:LeftAt -and ((Get-Date) - $script:LeftAt).TotalSeconds -ge $CloseSeconds) { $script:Running = $false; break }
+        }
+        if (-not $script:Running) { break }
+        $ctx = $task.GetAwaiter().GetResult()
+        $script:LastSeen = Get-Date
+        Invoke-Request $ctx
+        Step-Queue; Step-Waiting
+    }
+}
+finally {
+    Stop-Downloads    # part files stay, so the same link resumes next time
+    $listener.Close()
+    if ($script:Restart) {
+        $argList = @('-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSScriptRoot\Server.ps1`"", '-Port', $Port, '-Token', $Token, '-IdleMinutes', $IdleMinutes, '-CloseSeconds', $CloseSeconds, '-UpdateApi', $UpdateApi)
+        if ($script:Pages.Count) { $argList += @('-OpenPages', (@($script:Pages.Keys) -join '+')) }
+        Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList $argList -WindowStyle Hidden
+    }
+}
+# An open folder window would keep the process alive
+[Environment]::Exit(0)
