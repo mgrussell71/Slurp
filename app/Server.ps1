@@ -94,6 +94,7 @@ function Step-Waiting {
             try {
                 $out = @($w.Shell.EndInvoke($w.Wait))
                 if ($w.Kind -eq 'check') { $script:UpdateCheck = $out[0] }
+                if ($w.Kind -eq 'scan') { Add-History $out[0].address }
                 Send-Json $w.Ctx.Response 200 $out[0]
             }
             catch {
@@ -115,16 +116,32 @@ function Test-Waiting([string]$Kind) { [bool]@($script:Waiting | Where-Object { 
 # The files are being replaced: nothing may start, and the app may not stop
 function Assert-NotInstalling { if (Test-Waiting 'install') { Stop-Input 'Slurp is being updated. Wait a moment.' } }
 
+# ---------------------------------------------------------------- the pages scanned before
+
+# Newest first, in a file beside app\: an update leaves it alone, and git ignores it
+$HistoryFile = Join-Path $AppRoot 'history.json'
+function Get-History {
+    try { $list = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($HistoryFile)) } catch { return }
+    $list | Where-Object { $_ -is [string] -and $_ -match '^https?://' } | Select-Object -First 30
+}
+function Add-History([string]$Address) {
+    # Not one with a sign-in in it
+    if ($Address -match '^https?://[^/?#]*@' -or $Address -match '[?&][^=&]*(token|key|sig|signature|password|pwd|secret|auth)[^=&]*=') { return }
+    $list = @($Address) + @(Get-History | Where-Object { $_ -cne $Address }) | Select-Object -First 30
+    try { [IO.File]::WriteAllText($HistoryFile, (ConvertTo-Json -InputObject @($list))) } catch { }    # a scan works without it
+}
+
 # ---------------------------------------------------------------- links
 
 # What the page needs to know of each link. Also used on the scan's own thread.
 $LinksView = @'
 function Get-LinksView([string[]]$Links, [string]$Address) {
-    $rows = foreach ($i in (New-LinkItems $Links)) {
-        $file = Test-IsFile $i.Url
-        [ordered]@{ name = $i.Name; url = $i.Url; file = $file; type = $(if ($file) { [IO.Path]::GetExtension(([Uri]$i.Url).AbsolutePath).TrimStart('.').ToLowerInvariant() } else { 'page' }) }
+    # Files only: links to folders and other pages are counted, not listed
+    $files = @($Links | Where-Object { $_ -and (Test-IsFile $_) })
+    $rows = foreach ($i in @(New-LinkItems $files)) {
+        [ordered]@{ name = $i.Name; url = $i.Url; type = [IO.Path]::GetExtension(([Uri]$i.Url).AbsolutePath).TrimStart('.').ToLowerInvariant() }
     }
-    [ordered]@{ address = $Address; links = @($rows) }
+    [ordered]@{ address = $Address; links = @($rows | Where-Object { $_ }); pages = @($Links | Where-Object { $_ }).Count - $files.Count }
 }
 '@
 . ([scriptblock]::Create($LinksView))
@@ -319,6 +336,8 @@ function Invoke-Request($Ctx) {
             'GET /api/ping' { Send-Json $res 200 @{ pid = $PID } }
             'POST /api/page' { Set-Page ([string]$body.id) ([string]$body.was) ([bool]$body.open); Send-Json $res 200 @{ ok = $true } }
             'POST /api/scan' { $a = Get-WebAddress ([string]$body.address); Start-Waiting $Ctx 'scan' $ScanCode @($Engine, $a); $later = $true }
+            'GET /api/history' { Send-Json $res 200 @{ pages = @(Get-History) } }
+            'POST /api/history/clear' { Remove-Item -LiteralPath $HistoryFile -Force -ErrorAction SilentlyContinue; Send-Json $res 200 @{ pages = @(Get-History) } }
             'POST /api/paste' { Send-Json $res 200 (Get-ClipboardView) }
             'POST /api/browse' {
                 if (@($script:Waiting | Where-Object { $_.Kind -eq 'browse' }).Count) { Stop-Input 'The folder window is already open.' }

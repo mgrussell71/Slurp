@@ -2,8 +2,8 @@
 // them. It starts by itself once, the first time this browser opens Slurp. The same as in Workstation Configurator.
 'use strict';
 const TOUR = [
-  { on: 'grab', at: ['#scanForm'], title: 'Scan a page', text: 'Type the address of a page with files on it and choose Scan page. If links are missing, copy the page in your browser and choose Paste copied page.' },
-  { on: 'grab', at: ['#linkBox'], title: 'Pick your files', text: 'After a scan, the links are listed on this page. Show only some types, or type a filter like *.pdf;*.iso, then check the files you want.' },
+  { on: 'grab', at: ['#scanForm'], title: 'Scan a page', text: 'Type the address of a page with files on it and choose Scan page. The box offers pages you scanned before. If links are missing, copy the page in your browser and choose Paste copied page.' },
+  { on: 'grab', at: ['#linkBox'], title: 'Pick your files', text: 'After a scan, the files linked on that page are listed here. Show only some types, or type a filter like *.pdf;*.iso, then check the files you want.' },
   { on: 'grab', at: ['#p-grab .stick'], title: 'Choose a folder and download', text: 'The folder is made if it is not there yet. If the page has checksum or signature files for your choice, Slurp offers to get those too.' },
   { on: 'downloads', at: ['#p-downloads .head', '#p-downloads section'], title: 'Downloads', text: 'See how far each file is. You can stop and retry: most websites let a file go on where it stopped.' },
   { on: 'check', at: ['#p-check section'], title: 'Check files', text: 'Downloads are checked by themselves. Here you check a folder you already have: is each file whole, and who signed it? Files are only read, never changed.' },

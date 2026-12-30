@@ -47,8 +47,7 @@ const wild = (text) => text.split(/[;,]/).map((p) => p.trim()).filter(Boolean)
 
 function shownLinks() {
   const inc = wild($('include').value), exc = wild($('exclude').value);
-  // Links to other pages are only shown when asked for
-  return state.links.filter((l) => (state.types.size ? state.types.has(l.type) : l.file)
+  return state.links.filter((l) => (!state.types.size || state.types.has(l.type))
     && (!inc.length || inc.some((r) => r.test(l.name))) && !exc.some((r) => r.test(l.name)));
 }
 const chosen = () => shownLinks().filter((l) => l.on);
@@ -74,27 +73,35 @@ function drawLinks() {
     el('td', {}, el('input', { type: 'checkbox', id: `l${i}`, checked: !!l.on, onchange: (e) => { l.on = e.target.checked; countLinks(); } })),
     el('td', {}, el('label', { for: `l${i}` }, l.name)), el('td', {}, l.type), el('td', { class: 'muted small' }, l.url))));
   show('noLinks', !list.length);
-  $('noLinks').textContent = state.links.length ? 'No links match. Clear a filter or pick another type to see more.' : 'No links found on this page.';
+  $('noLinks').textContent = state.links.length ? 'No files match. Clear a filter or pick another type to see more.'
+    : state.pages ? `No files on this page, only links to folders or other pages (${state.pages}). To get what is in one, scan its address.` : 'No links found on this page.';
   countLinks();
 }
 function setLinks(view) {
-  state.links = view.links; state.types.clear();
+  state.links = view.links; state.pages = view.pages; state.types.clear();
   if (view.address) $('address').value = view.address;
   $('include').value = $('exclude').value = '';
   const n = new Map();
   for (const l of state.links) n.set(l.type, (n.get(l.type) || 0) + 1);
-  const order = [...n].sort((a, b) => (a[0] === 'page') - (b[0] === 'page') || b[1] - a[1] || a[0].localeCompare(b[0]));
+  const order = [...n].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   $('types').replaceChildren(...order.map(([t, c]) => el('label', {}, el('input', { type: 'checkbox', value: t,
     onchange: (e) => { state.types[e.target.checked ? 'add' : 'delete'](t); drawLinks(); } }), t, el('span', { class: 'n' }, c))));
   show('linkBox', true);
   drawLinks();
 }
 
+// The pages scanned before, offered in the address box
+function setHistory({ pages }) {
+  $('history').replaceChildren(...pages.map((p) => el('option', { value: p })));
+  $('historyClear').disabled = !pages.length;
+  $('historyNote').textContent = pages.length ? `The address box offers the last ${plural(pages.length, 'page')} you scanned. Kept in this copy of Slurp only.` : 'Nothing kept.';
+}
+$('historyClear').addEventListener('click', guard(async () => setHistory(await api('POST', '/api/history/clear', {}))));
 $('scanForm').addEventListener('submit', (e) => {
   e.preventDefault();
   guard(async () => {
     $('scan').disabled = $('paste').disabled = true; $('scan').textContent = 'Scanning';
-    try { setLinks(await api('POST', '/api/scan', { address: $('address').value })); }
+    try { setLinks(await api('POST', '/api/scan', { address: $('address').value })); setHistory(await api('GET', '/api/history')); }
     catch (err) { throw new Error(`Could not read the page. ${err.message}`); }
     finally { $('scan').disabled = $('paste').disabled = false; $('scan').textContent = 'Scan page'; }
   })();
@@ -262,6 +269,7 @@ guard(async () => {
   startUpdates(app);
   startCheck();
   setKeys(await api('GET', '/api/keys'));
+  setHistory(await api('GET', '/api/history'));
   await api('POST', '/api/queue/atonce', { count: prefs.get('atOnce', 3) });
   setQueue(await api('GET', '/api/queue'));
   if (!prefs.get('tourSeen')) startTour();

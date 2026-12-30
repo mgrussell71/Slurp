@@ -21,5 +21,6 @@ runs by itself as a plain window.
 - `app\ui\palettes.css` is the same file as in Lab Configurator, and `style.css` follows its look: change them there first.
 - The top bar is the same in all the user's apps (title, PC, permissions, Running as, updates, Help with a tour, Settings, Restart app, Quit); the
   model is Workstation Configurator. No admin rights is plain "Standard user" here, never a warning. A new place or feature gets a step in `tour.js`.
+- `history.json` (scanned pages) and `keys\` belong to the person: beside `app\`, ignored by git, untouched by updates.
 - One server thread: anything slow (scan, folder window, GitHub) goes through `Start-Waiting`, so downloads keep moving.
 - What belongs to this PC's browser (theme, folder, files at once) is in the cookie `slurp`: the port changes at each start.

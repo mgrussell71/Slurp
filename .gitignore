@@ -3,3 +3,5 @@
 app/version.json
 # PGP keys the person added: never in this public repo
 /keys/
+# The pages scanned before
+/history.json

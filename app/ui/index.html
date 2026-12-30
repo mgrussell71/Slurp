@@ -32,14 +32,14 @@
       <section>
         <h2>Page</h2>
         <form class="row" id="scanForm">
-          <input id="address" class="grow" aria-label="Page address" placeholder="https://example.com/files/" autocomplete="off" spellcheck="false">
+          <input id="address" class="grow" aria-label="Page address" placeholder="https://example.com/files/" autocomplete="off" spellcheck="false" list="history"><datalist id="history"></datalist>
           <button class="strong" id="scan">Scan page</button>
           <button type="button" id="paste">Paste copied page</button>
         </form>
         <p class="muted small">Links missing? Some pages build them with JavaScript or need a sign-in. Open the page in your browser, press Ctrl+A then Ctrl+C, and choose Paste copied page.</p>
       </section>
       <section id="linkBox" class="hidden">
-        <div class="sh"><h2>Links</h2><span class="small" id="linkCount" aria-live="polite"></span><span class="gap"></span><button class="small" id="checkAll">Check all shown</button><button class="small" id="checkNone">Uncheck all</button></div>
+        <div class="sh"><h2>Files</h2><span class="small" id="linkCount" aria-live="polite"></span><span class="gap"></span><button class="small" id="checkAll">Check all shown</button><button class="small" id="checkNone">Uncheck all</button></div>
         <div class="row"><span id="types" class="chips" role="group" aria-label="Show only these types"></span></div>
         <div class="row">
           <input id="include" class="grow" aria-label="Include" placeholder="Include, like *.pdf;*.iso" autocomplete="off" spellcheck="false">
@@ -77,7 +77,8 @@
     <div class="pane hidden" id="p-settings">
       <div class="head"><div class="t"><h1>Settings</h1><p class="muted">Changes are saved as you make them.</p></div></div>
       <section id="updatesBox"><h2>Updates</h2><div id="updates"></div></section>
-      <section><h2>Downloads</h2><div class="f"><label for="atOnce">Files at once</label><div><select id="atOnce"></select></div></div></section>
+      <section><h2>Downloads</h2><div class="f"><label for="atOnce">Files at once</label><div><select id="atOnce"></select></div></div>
+        <div class="f"><div class="lb">Scanned pages</div><div><button id="historyClear">Clear history</button><p class="hint" id="historyNote" role="status"></p></div></div></section>
       <section id="keysBox">
         <h2>PGP keys</h2>
         <p class="muted small">For files signed with PGP (.asc). Add the public key of whoever signed them. Keys stay in this copy of Slurp, on this PC.</p>

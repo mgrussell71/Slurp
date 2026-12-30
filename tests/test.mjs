@@ -21,13 +21,13 @@ const check = (what, ok, more = '') => { if (!ok) failed++; console.log(`${ok ? 
 const big = Buffer.alloc(4_000_000, (i) => i); for (let i = 0; i < big.length; i++) big[i] = (i * 7 + (i >> 8)) % 256;
 const files = { '/files/one.pdf': 'one'.repeat(900), '/files/two%20words.pdf': 'two'.repeat(900), '/other/one.pdf': 'other'.repeat(900), '/files/Case.zip': 'upper', '/files/case.zip': 'lower',
   '/files/empty.txt': '', '/files/slow.bin': big, '/files/norange.bin': big, '/files/good.iso': 'good', '/files/good.iso.sha256': sha('good') + '  good.iso', '/files/bad.iso': 'bad', '/files/bad.iso.sha256': '0'.repeat(64) };
-const hrefs = ['one.pdf', 'two%20words.pdf', '../other/one.pdf', 'Case.zip', 'case.zip', 'empty.txt', 'slow.bin', 'norange.bin', 'good.iso', 'good.iso.sha256', 'bad.iso', 'bad.iso.sha256', 'missing.pdf', 'login.docx', 'page.html', '#top', 'mailto:a@example.com', 'javascript:alert(1)'];
+const hrefs = ['one.pdf', 'two%20words.pdf', '../other/one.pdf', 'Case.zip', 'case.zip', 'empty.txt', 'slow.bin', 'norange.bin', 'good.iso', 'good.iso.sha256', 'bad.iso', 'bad.iso.sha256', 'missing.pdf', 'login.docx', 'page.html', '?C=N;O=D', '#top', 'mailto:a@example.com', 'javascript:alert(1)'];
 const ranges = [], asked = [], exampleKey = fs.readFileSync(path.join(source, 'tests/example-key.asc'), 'utf8');
 const site = http.createServer(async (q, s) => {
   if (q.url.startsWith('/repos/mgrussell71/Slurp/')) { gitHub(new URL(q.url, 'http://x'), s); return; }
   if (q.url.startsWith('/key/')) { const id = q.url.slice(5); asked.push(id); if (!/^(B9EB|F{16})/.test(id)) s.writeHead(404); else s.writeHead(200, { 'Content-Type': 'application/pgp-keys' }); s.end(exampleKey); return; }
   if (q.url === '/slowpage/') await sleep(2500);
-  if (['/files/', '/files/login.docx', '/slowpage/'].includes(q.url)) { s.writeHead(200, { 'Content-Type': 'text/html' }); s.end(hrefs.map((h) => `<a class="x" href="${h}">x</a>`).join('\n')); return; }
+  if (['/files/', '/files/login.docx', '/slowpage/'].includes(q.url.split('?')[0])) { s.writeHead(200, { 'Content-Type': 'text/html' }); s.end(hrefs.map((h) => `<a class="x" href="${h}">x</a>`).join('\n')); return; }
   if (files[q.url] === undefined) { s.writeHead(404); s.end('no'); return; }
   const b = Buffer.from(files[q.url]); const m = /bytes=(\d+)-/.exec(q.headers.range || ''); let at = 0;
   if (m) ranges.push(q.url + ' ' + m[1]);
@@ -124,7 +124,14 @@ try {
   await type('address', 'ftp://x/'); await click('scan');
   check('a wrong address is explained', await until(`$('bannerText').textContent.includes('http://')`));
   await type('address', base + '/files/'); await click('scan');
-  check('scan finds the links', await until(`$('linkCount').textContent==='15 found, 14 shown, 0 checked'`), await js(`$('linkCount').textContent`));
+  check('scan finds the links', await until(`$('linkCount').textContent==='14 found, 14 shown, 0 checked'`), await js(`$('linkCount').textContent`));
+  check('only files are listed, not pages', await js(`!state.links.some(l=>/page|\\?C=/.test(l.url)) && !document.querySelector('#types input[value=page]') && state.pages===2`), await js(`JSON.stringify([state.pages, state.links.map(l=>l.url)])`));
+  await js(`setLinks({ address: '', links: [], pages: 3 })`);
+  check('a page with no files says so', await js(`$('noLinks').textContent.startsWith('No files on this page') && !$('noLinks').classList.contains('hidden')`));
+  await type('address', base + '/files/'); await click('scan'); await until(`state.links.length===14`);
+  const past = () => jsObj(`[...$('history').options].map(o=>o.value)`);
+  const tokenScan = await js(`api('POST','/api/scan',{address:'${base}/files/?token=x'}).then(v=>v.links.length)`); await click('scan'); await until(`!$('scan').disabled`);
+  check('the address box remembers a page once, and none with a token', tokenScan === 14 && (await past()).join() === base + '/files/' && !fs.readFileSync(path.join(root, 'history.json'), 'utf8').includes('token'), (await past()).join());
   await type('include', '*.pdf'); await type('exclude', 'missing*'); await click('checkAll');
   check('include and exclude', await js(`$('download').textContent`) === 'Download 3 files', await js(`$('download').textContent`));
   await type('include', ''); await type('exclude', '');
@@ -158,7 +165,7 @@ try {
   check('resume goes on where it stopped', ranges.some((r) => /slow.bin [1-9]/.test(r)), ranges.join());
   check('resumed file is whole', sha(fs.readFileSync(path.join(out, 'slow.bin'))) === sha(big));
   check('a server that cannot resume starts over', sha(fs.readFileSync(path.join(out, 'norange.bin'))) === sha(big));
-  check('the slow page answered', (await js('window.slow')) === 15);
+  check('the slow page answered', (await js('window.slow')) === 14);
 
   await click('checkAll'); await click('download'); await sleep(300); await idle();
   const q = await queue();
@@ -253,6 +260,8 @@ try {
   check('it says which release it is', (await js(`$('appVersion').textContent`)).startsWith('Release 2, 2026-01-0'), await js(`$('appVersion').textContent`));
   check('old app files are gone, other files stay', !fs.existsSync(path.join(root, 'app/ui/old.js')) && read('mine.txt') === 'mine' && read('README.md').endsWith('second'));
   check('a new top file arrives', fs.existsSync(path.join(root, 'Slurp.lnk')));
+  check('so does the history', await until(`$('history').options.length>0`));
+  await click('historyClear'); check('the history is cleared', await until(`!$('history').options.length && $('historyClear').disabled`) && !fs.existsSync(path.join(root, 'history.json')));
   check('PGP keys stay after an update', await until(`$('keyList').textContent.includes('Example Vendor')`));
   await js(`window.confirm=()=>true`); await js(`$('keyList').querySelector('button').click()`);
   check('a key is removed', await until(`!$('keyList').children.length`) && !fs.readdirSync(path.join(root, 'keys')).length);
