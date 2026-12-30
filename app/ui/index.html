@@ -36,7 +36,22 @@
           <button class="strong" id="scan">Scan page</button>
           <button type="button" id="paste">Paste copied page</button>
         </form>
-        <p class="muted small">Links missing? Some pages build them with JavaScript or need a sign-in. Open the page in your browser, press Ctrl+A then Ctrl+C, and choose Paste copied page.</p>
+        <div class="row"><label for="js">Run JavaScript</label><select id="js"><option value="auto">When a page shows no files</option><option value="always">Always (slower)</option><option value="never">Never</option></select></div>
+        <p class="muted small">Links missing? Set Run JavaScript to Always: a hidden Edge then opens the page first. If the page needs a sign-in, open it in your browser, press Ctrl+A then Ctrl+C, and choose Paste copied page.</p>
+      </section>
+      <section id="findBox">
+        <h2>Find files on the pages below it</h2>
+        <form id="findForm">
+          <div class="row"><span id="kinds" class="chips" role="group" aria-label="Kinds of files to find"></span></div>
+          <div class="row">
+            <input id="names" class="grow" aria-label="Names or types to find" placeholder="Or names and types, like *Simulator*.zip;*.isi" autocomplete="off" spellcheck="false">
+            <label for="levels">Levels down</label><input id="levels" type="number" min="0" max="999" step="1" inputmode="numeric">
+            <label for="maxPages">Pages at most</label><input id="maxPages" type="number" min="1" max="20000" step="1" inputmode="numeric">
+            <button class="strong" id="find">Find files</button><button type="button" id="findStop" disabled>Stop</button>
+          </div>
+        </form>
+        <p class="muted small">Opens the page above and follows its links, up to this many levels down (0 is that page only). It stays on pages below that address, and lists only the files you ask for.</p>
+        <p id="findNote" class="hidden" role="status"></p>
       </section>
       <section id="linkBox" class="hidden">
         <div class="sh"><h2>Files</h2><span class="small" id="linkCount" aria-live="polite"></span><span class="gap"></span><button class="small" id="checkAll">Check all shown</button><button class="small" id="checkNone">Uncheck all shown</button></div>
@@ -106,6 +121,7 @@
   </div>
 </div>
 <script src="app.js"></script>
+<script src="find.js"></script>
 <script src="check.js"></script>
 <script src="keys.js"></script>
 <script src="update.js"></script>

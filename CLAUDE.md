@@ -8,7 +8,7 @@ runs by itself as a plain window.
 - PowerShell files stay ASCII and run on Windows PowerShell 5.1.
 - **This repo is public.** Never commit names, emails, user paths, PC names, IP addresses or real links.
 - **Every push to `main` that changes `app\` is a release** offered to installed copies (`app\Updater.ps1`), with the commit's first
-  line as "what's new": write it for the person using the app, and run `node tests\test.mjs` and `tests\Test-Verify.ps1` first. Everything the app needs lives in
+  line as "what's new": write it for the person using the app, and run `node tests\test.mjs`, `node tests\test-find.mjs` and `tests\Test-Verify.ps1` first (side by side). Everything the app needs lives in
   `app\`, or in `$ReleaseTop`: a change elsewhere reaches nobody. Commit or push only when asked.
 - `Slurp.lnk` is made by `tools\New-Shortcut.ps1`, never saved by Windows: that would put the PC's name and paths in it.
 - `app\Verify.ps1` never calls a signed file Passed unless Windows trusts the certificate for signing software: it comes from the same
@@ -22,5 +22,7 @@ runs by itself as a plain window.
 - The top bar is the same in all the user's apps (title, PC, permissions, Running as, updates, Help with a tour, Settings, Restart app, Quit); the
   model is Workstation Configurator. No admin rights is plain "Standard user" here, never a warning. A new place or feature gets a step in `tour.js`.
 - `history.json` (scanned pages) and `keys\` belong to the person: beside `app\`, ignored by git, untouched by updates.
+- `app\Find.ps1` searches the pages below an address: never outside it, one page at a time, and what was not looked at (limits, failures) is always
+  said. Pages built with JavaScript are read by a hidden Edge with an empty profile, thrown away after: never the person's own profile or sign-ins.
 - One server thread: anything slow (scan, folder window, GitHub) goes through `Start-Waiting`, so downloads keep moving.
 - What belongs to this PC's browser (theme, folder, files at once) is in the cookie `slurp`: the port changes at each start.

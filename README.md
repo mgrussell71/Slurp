@@ -21,11 +21,16 @@ when you close it. It updates itself from this page after that (see Updates). It
 1. Type the page's address and choose **Scan page**. The box offers the last 30 pages you scanned (kept in `history.json`, in this copy
    only; delete one with the × beside it, or all in **Settings > Downloads**). Addresses with a sign-in or token in them are not kept.
 2. Pick types (pdf, iso) or type a filter like `*.pdf;*.iso`, then check the files you want.
-   Only files are listed. Links to folders and other pages are left out: to get what is in one, scan its address.
+   Only files are listed, not links to folders and other pages: use **Find files** to look in those too.
 3. Choose **Download**.
 
-Links missing? Some pages build them with JavaScript or need a sign-in. Open the page in your browser, press Ctrl+A
-then Ctrl+C, and choose **Paste copied page**. Files that need a sign-in themselves can't be downloaded this way.
+**Find files** looks through the pages below the address too. Choose kinds (Video, Virtual machines) or type names like
+`*Simulator*.zip;*.isi`, how many levels of links to follow down (0 is that page only) and the most pages to read. It never leaves the pages
+below that address, reads one page at a time, and lists only what matches, wherever the file itself is kept. It says so when it did not look at everything.
+
+Links missing? Some pages build them with JavaScript: when a page shows no files, Slurp opens it in a hidden Edge and reads it again. Set
+**Run JavaScript** to **Always** to do that for every page (a few seconds each). It can't press buttons, and streaming video has no file to link to.
+If a page needs a sign-in, open it in your browser, press Ctrl+A then Ctrl+C, and choose **Paste copied page**. Files that need a sign-in themselves can't be downloaded this way.
 
 The bar at the top is always in view: the PC and account Slurp runs on, updates, **Help** (a short tour, which also starts by itself the
 first time), **Settings**, **Restart app** and **Quit**.

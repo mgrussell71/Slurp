@@ -1,5 +1,5 @@
 // Starts the real app and clicks through it in a hidden Edge, against a made-up website on this PC.
-// Run: node tests\test.mjs        (needs Node 22 or later; about 40 seconds; SHOTS=<folder> keeps pictures)
+// Run: node tests\test.mjs        (needs Node 22 or later; about a minute; SHOTS=<folder> keeps pictures)
 import { spawn, execFileSync } from 'node:child_process';
 import http from 'node:http';
 import crypto from 'node:crypto';
@@ -26,6 +26,10 @@ const ranges = [], asked = [], exampleKey = fs.readFileSync(path.join(source, 't
 const site = http.createServer(async (q, s) => {
   if (q.url.startsWith('/repos/mgrussell71/Slurp/')) { gitHub(new URL(q.url, 'http://x'), s); return; }
   if (q.url.startsWith('/key/')) { const id = q.url.slice(5); asked.push(id); if (!/^(B9EB|F{16})/.test(id)) s.writeHead(404); else s.writeHead(200, { 'Content-Type': 'application/pgp-keys' }); s.end(exampleKey); return; }
+  const tree = { '/tree/': ['top.iso', 'a/', 'note.txt'], '/tree/a/': ['deep.iso', 'deep.iso.sha256', 'b/'], '/tree/a/b/': ['last.iso'] }[q.url];
+  if (tree) { s.writeHead(200, { 'Content-Type': 'text/html' }); s.end(tree.map((h) => `<a href="${h}">x</a>`).join('')); return; }
+  if (q.url === '/hang/') { s.writeHead(200, { 'Content-Type': 'text/html' }); s.end('<a href="first.iso">x</a><a href="never/">x</a>'); return; }
+  if (q.url === '/hang/never/') return;
   if (q.url === '/slowpage/') await sleep(2500);
   if (['/files/', '/files/login.docx', '/slowpage/'].includes(q.url.split('?')[0])) { s.writeHead(200, { 'Content-Type': 'text/html' }); s.end(hrefs.map((h) => `<a class="x" href="${h}">x</a>`).join('\n')); return; }
   if (files[q.url] === undefined) { s.writeHead(404); s.end('no'); return; }
@@ -103,9 +107,9 @@ const shot = async (n) => { if (!process.env.SHOTS) return; fs.writeFileSync(pat
 try {
   await cdp('Runtime.enable'); await cdp('Log.enable'); await cdp('Page.enable'); await cdp('Page.navigate', { url });
   check('the page opens', await until(`typeof state==='object' && $('folder').value.length>3`));
-  check('the tour starts by itself the first time', await until(`!$('tour').classList.contains('hidden') && $('tourCount').textContent==='Step 1 of 8' && $('app').inert`)); await shot('tour.png');
-  const areas = []; for (let i = 0; i < 8; i++) { areas.push(await js(`$('tourRings').children.length`)); if (i === 4) await shot('tour5.png'); await click('tourNext'); }
-  check('its steps show their areas and it ends where it began', areas.join('') === '10121111' && await js(`$('tour').classList.contains('hidden') && !$('app').inert && location.hash==='#grab'`), areas.join(''));
+  check('the tour starts by itself the first time', await until(`!$('tour').classList.contains('hidden') && $('tourCount').textContent==='Step 1 of 9' && $('app').inert`)); await shot('tour.png');
+  const areas = []; for (let i = 0; i < 9; i++) { areas.push(await js(`$('tourRings').children.length`)); if (i === 4) await shot('tour5.png'); await click('tourNext'); }
+  check('its steps show their areas and it ends where it began', areas.join('') === '110121111' && await js(`$('tour').classList.contains('hidden') && !$('app').inert && location.hash==='#grab'`), areas.join(''));
   await click('help'); check('Help starts it again', await js(`!$('tour').classList.contains('hidden')`)); await js(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))`);
   const machine = await js(`$('machine').textContent`);
   check('the bar says where it runs', machine.includes('PC ' + process.env.COMPUTERNAME) && /Standard user|Administrator/.test(machine) && machine.toLowerCase().endsWith('\\' + os.userInfo().username.toLowerCase()) && !await js(`!!document.querySelector('.topbar .warn')`));
@@ -123,6 +127,17 @@ try {
 
   await type('address', 'ftp://x/'); await click('scan');
   check('a wrong address is explained', await until(`$('bannerText').textContent.includes('http://')`));
+  await type('address', base + '/tree/'); await click('find');
+  check('Find files asks what to look for', await until(`$('bannerText').textContent.includes('Choose what to look for')`));
+  await type('names', 'iso'); await type('levels', '1'); await click('find');
+  check('it lists only those, down to the level chosen', await until(`!state.finding && $('findNote').textContent.startsWith('Done. 2 pages read, 2 files found. 1 page further down was not opened')`) && await js(`[...$('links').rows].map(r=>r.cells[1].textContent).join()==='top.iso,deep.iso' && $('linkCount').textContent==='2 found, 2 shown, 0 checked'`), await js(`$('findNote').textContent+$('linkCount').textContent`));
+  await click('checkAll'); check('the checksum of a found file is offered', await js(`$('download').textContent`) === 'Download 3 files', await js(`$('download').textContent`)); await shot('find.png');
+  await type('levels', '5'); await type('names', ''); await js(`document.querySelector('#kinds input[value="Disk images"]').click()`); await click('find');
+  check('deeper, and by kind', await until(`!state.finding && $('findNote').textContent.startsWith('Done. 3 pages read, 3 files found.')`), await js(`$('findNote').textContent`));
+  await type('address', base + '/hang/'); await click('find'); await until(`state.links.length===1`); await click('findStop');
+  check('Stop keeps what it found', await until(`!state.finding && $('findNote').textContent.startsWith('Stopped. 1 page read, 1 file found.') && !$('find').disabled`, 8), await js(`$('findNote').textContent`));
+  check('the choices are kept', await js(`prefs.get('find').levels===5 && prefs.get('find').kinds.join()==='Disk images'`));
+  await click('historyClear'); await until(`!state.past.length`);
   await type('address', base + '/files/'); await click('scan');
   check('scan finds the links', await until(`$('linkCount').textContent==='14 found, 14 shown, 0 checked'`), await js(`$('linkCount').textContent`));
   check('only files are listed, not pages', await js(`!state.links.some(l=>/page|\\?C=/.test(l.url)) && !document.querySelector('#types input[value=page]') && state.pages===2`), await js(`JSON.stringify([state.pages, state.links.map(l=>l.url)])`));
@@ -241,7 +256,8 @@ try {
 
   await js(`location.hash='settings'`); await js(`document.querySelector('input[name=theme][value=dark]').click()`); await js(`document.querySelector('input[value=midnight]').click()`);
   await sleep(200); await shot('settings.png');
-  await js(`void location.reload()`); await sleep(1200);
+  await js(`window.before = true`); const r0 = Date.now(); await js(`void location.reload()`);
+  check('the page opens again', await until(`!window.before && typeof state==='object' && $('updateCheck')?.disabled===false`)); if (process.env.TIMES) console.log('reload', Date.now() - r0, 'ms');
   check('theme and folder are kept', await js(`document.documentElement.dataset.theme+document.documentElement.dataset.dark+$('folder').value`) === 'darkmidnight' + out);
 
   // The shortcut is public: nothing of the PC it was made on

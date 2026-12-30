@@ -5,7 +5,7 @@ const token = new URLSearchParams(location.hash.slice(1)).get('token') || sessio
 if (/(^#|&)token=/.test(location.hash)) { sessionStorage.setItem('slurpToken', token); history.replaceState(null, '', location.pathname); }
 
 const $ = (id) => document.getElementById(id);
-const state = { links: [], types: new Set(), queue: { items: [], busy: false }, rows: new Map(), past: [], quit: false };
+const state = { links: [], types: new Set(), queue: { items: [], busy: false }, rows: new Map(), past: [], finding: false, quit: false };
 
 async function api(method, path, body) {
   const opts = { method, headers: { 'X-Token': token } };
@@ -47,7 +47,7 @@ const wild = (text) => text.split(/[;,]/).map((p) => p.trim()).filter(Boolean)
 
 function shownLinks() {
   const inc = wild($('include').value), exc = wild($('exclude').value);
-  return state.links.filter((l) => (!state.types.size || state.types.has(l.type))
+  return state.links.filter((l) => !l.side && (!state.types.size || state.types.has(l.type))
     && (!inc.length || inc.some((r) => r.test(l.name))) && !exc.some((r) => r.test(l.name)));
 }
 const chosen = () => shownLinks().filter((l) => l.on);
@@ -63,8 +63,8 @@ function countLinks() {
   const list = chosen(), side = goWith(list), n = list.length + ($('with').checked ? side.length : 0);
   show('withBox', side.length > 0);
   $('withText').textContent = `Also get the ${side.length === 1 ? 'file' : `${side.length} files`} to check ${list.length === 1 ? 'it' : 'them'} with (checksums, signatures)`;
-  const hidden = state.links.filter((l) => l.on).length - list.length;    // checked, but a filter hides them: not downloaded
-  $('linkCount').textContent = `${state.links.length} found, ${shownLinks().length} shown, ${list.length} checked${hidden ? ` (${hidden} more hidden by the filter)` : ''}`;
+  const all = state.links.filter((l) => !l.side), hidden = all.filter((l) => l.on).length - list.length;    // checked, but a filter hides them: not downloaded
+  $('linkCount').textContent = `${all.length} found, ${shownLinks().length} shown, ${list.length} checked${hidden ? ` (${hidden} more hidden by the filter)` : ''}`;
   $('download').textContent = n ? `Download ${plural(n, 'file')}` : 'Download';
   $('download').disabled = !n;
 }
@@ -72,23 +72,27 @@ function drawLinks() {
   const list = shownLinks();
   $('links').replaceChildren(...list.map((l, i) => el('tr', {},
     el('td', {}, el('input', { type: 'checkbox', id: `l${i}`, checked: !!l.on, onchange: (e) => { l.on = e.target.checked; countLinks(); } })),
-    el('td', {}, el('label', { for: `l${i}` }, l.name)), el('td', {}, l.type), el('td', { class: 'muted small' }, l.url))));
+    el('td', {}, el('label', { for: `l${i}` }, l.name)), el('td', {}, l.type),
+    el('td', { class: 'muted small' }, l.url, l.page && place({ url: l.page }) !== place(l) ? el('div', {}, `Linked on ${l.page}`) : null))));
   show('noLinks', !list.length);
   $('noLinks').textContent = state.links.length ? 'No files match. Clear a filter or pick another type to see more.'
-    : state.pages ? `No files on this page, only links to folders or other pages (${state.pages}). To get what is in one, scan its address.` : 'No links found on this page.';
+    : state.finding ? 'Nothing found yet.' : state.searched ? 'No files like that were found.'
+    : state.pages ? `No files on this page, only links to folders or other pages (${state.pages}). To look in those too, use Find files.` : 'No links found on this page.';
   countLinks();
 }
 function setLinks(view) {
-  state.links = view.links; state.pages = view.pages; state.types.clear();
+  state.links = view.links; state.pages = view.pages; state.searched = !!view.searched; state.types.clear();
   if (view.address) $('address').value = view.address;
   $('include').value = $('exclude').value = '';
+  drawTypes(); show('linkBox', true); drawLinks();
+  if (view.note) banner(view.note);
+}
+function drawTypes() {
   const n = new Map();
-  for (const l of state.links) n.set(l.type, (n.get(l.type) || 0) + 1);
+  for (const l of state.links) if (!l.side) n.set(l.type, (n.get(l.type) || 0) + 1);
   const order = [...n].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-  $('types').replaceChildren(...order.map(([t, c]) => el('label', {}, el('input', { type: 'checkbox', value: t,
+  $('types').replaceChildren(...order.map(([t, c]) => el('label', {}, el('input', { type: 'checkbox', value: t, checked: state.types.has(t),
     onchange: (e) => { state.types[e.target.checked ? 'add' : 'delete'](t); drawLinks(); } }), t, el('span', { class: 'n' }, c))));
-  show('linkBox', true);
-  drawLinks();
 }
 
 // The pages scanned before, offered in the address box
@@ -132,10 +136,10 @@ $('historyClear').addEventListener('click', guard(async () => setHistory(await a
 $('scanForm').addEventListener('submit', (e) => {
   e.preventDefault(); closeHistory();
   guard(async () => {
-    $('scan').disabled = $('paste').disabled = true; $('scan').textContent = 'Scanning';
-    try { setLinks(await api('POST', '/api/scan', { address: $('address').value })); setHistory(await api('GET', '/api/history')); }
+    $('scan').disabled = $('paste').disabled = $('find').disabled = true; $('scan').textContent = 'Scanning'; show('findNote', false);
+    try { setLinks(await api('POST', '/api/scan', { address: $('address').value, js: $('js').value })); setHistory(await api('GET', '/api/history')); }
     catch (err) { throw new Error(`Could not read the page. ${err.message}`); }
-    finally { $('scan').disabled = $('paste').disabled = false; $('scan').textContent = 'Scan page'; }
+    finally { $('scan').disabled = $('paste').disabled = $('find').disabled = false; $('scan').textContent = 'Scan page'; }
   })();
 });
 $('paste').addEventListener('click', guard(async () => setLinks(await api('POST', '/api/paste'))));
@@ -277,7 +281,7 @@ async function restartServer() {
   throw new Error("Slurp didn't come back. Close this window and start it again.");
 }
 $('restart').addEventListener('click', guard(async () => {
-  if ((downloading() || $('checkGo').disabled) && !confirm('Slurp is still downloading or checking files. Stop that and restart? Download the same links again to go on where they stopped.')) return;
+  if ((downloading() || $('checkGo').disabled || state.finding) && !confirm('Slurp is still downloading, checking or looking for files. Stop that and restart? Download the same links again to go on where they stopped.')) return;
   $('restart').disabled = true; $('restart').textContent = 'Restarting';
   try { await restartServer(); } catch (e) { $('restart').disabled = false; $('restart').textContent = 'Restart app'; throw e; }
 }));
@@ -295,6 +299,8 @@ setInterval(() => { if (!state.quit) sayPage(true); }, 5 * 60 * 1000);
 sayPage(true);
 readRoute();
 guard(async () => {
+  // The scripts after this one have to be there first
+  if (document.readyState === 'loading') await new Promise((r) => document.addEventListener('DOMContentLoaded', r, { once: true }));
   const app = await api('GET', '/api/app');
   drawMachine(app);
   $('folder').value = prefs.get('folder') || app.folder;

@@ -79,16 +79,17 @@ function Start-Curl {
 }
 
 function Get-WebText {
-    param([string]$Address, $Auth)
+    param([string]$Address, $Auth, [long]$MaxSize = 52428800, [int]$MaxTime = 60)
     $tmp = [IO.Path]::GetTempPath()
     $name = 'slurp_' + [Guid]::NewGuid().ToString('N') + '.tmp'
     $file = Join-Path $tmp $name
     try {
         $cfg = (Get-CurlConfig $Address $Auth) + @(
-            "output = `"$name`"", 'compressed', 'max-time = 60', 'max-filesize = 52428800'
+            "output = `"$name`"", 'compressed', "max-time = $MaxTime", "max-filesize = $MaxSize"
             'write-out = "%{url_effective}"'
         )
         $p = Start-Curl $cfg $tmp
+        if ($script:Track) { $script:Track.Proc = $p }    # a search (Find.ps1) can be stopped halfway a page
         $out = $p.StandardOutput.ReadToEnd()
         $err = $p.StandardError.ReadToEnd()
         $p.WaitForExit()
@@ -133,6 +134,7 @@ function Resolve-Link([string]$Href, [string]$Base) {
 }
 
 function Get-LinksFromHtml([string]$Html, [string]$Base) {
+    $Html = [regex]::Replace($Html, '(?is)<script\b.*?</script>', ' ')    # half-built links in code are no links
     $value = '\s*=\s*(?:"([^"]*)"|''([^'']*)''|([^\s>]+))'
     $b = [regex]::Match($Html, "(?is)<base\b[^>]*?\shref$value")
     if ($b.Success) {

@@ -131,3 +131,5 @@ table.links { table-layout: fixed; } .links td { vertical-align: middle; } .link
 #history { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 5; margin: 0; padding: 4px; list-style: none; max-height: 300px; overflow-y: auto; background: var(--panel); border: 1px solid var(--edge); border-radius: 6px; box-shadow: 0 6px 18px rgb(0 0 0 / .35); }
 #history li { display: flex; align-items: center; border-radius: 4px; } #history li:hover, #history li:focus-within { background: var(--hover); }
 #history .pick { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: left; background: none; border-color: transparent; } #history .drop { font-size: var(--box); padding: 2px 11px; }
+#levels, #maxPages { width: 84px; }
+#findNote { margin-top: 10px; overflow-wrap: anywhere; }

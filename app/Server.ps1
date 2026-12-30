@@ -22,6 +22,8 @@ $Updater = Join-Path $PSScriptRoot 'Updater.ps1'
 . $Updater -Api $UpdateApi
 $Verify = Join-Path $PSScriptRoot 'Verify.ps1'
 . $Verify
+$Finder = Join-Path $PSScriptRoot 'Find.ps1'
+. $Finder
 $AppRoot = Split-Path $PSScriptRoot -Parent
 $Me = [Security.Principal.WindowsIdentity]::GetCurrent()
 $IsAdmin = (New-Object Security.Principal.WindowsPrincipal $Me).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -43,6 +45,7 @@ $script:NextId = 1
 $script:AtOnce = 3
 $script:Hash = $null      # the finished download that is being checked
 $script:Folder = $null    # the folder check, running or done
+$script:Find = $null      # the search for files, running or done
 $script:Waiting = New-Object Collections.ArrayList    # requests answered when their background work is done
 $script:LastStep = [DateTime]::MinValue
 
@@ -140,18 +143,53 @@ function Add-History([string]$Address) {
 
 # What the page needs to know of each link. Also used on the scan's own thread.
 $LinksView = @'
-function Get-LinksView([string[]]$Links, [string]$Address) {
+function Get-LinksView([string[]]$Links, [string]$Address, [bool]$Ran, [string]$Note) {
     # Files only: links to folders and other pages are counted, not listed
     $files = @($Links | Where-Object { $_ -and (Test-IsFile $_) })
     $rows = foreach ($i in @(New-LinkItems $files)) {
         [ordered]@{ name = $i.Name; url = $i.Url; type = [IO.Path]::GetExtension(([Uri]$i.Url).AbsolutePath).TrimStart('.').ToLowerInvariant() }
     }
-    [ordered]@{ address = $Address; links = @($rows | Where-Object { $_ }); pages = @($Links | Where-Object { $_ }).Count - $files.Count }
+    [ordered]@{ address = $Address; links = @($rows | Where-Object { $_ }); pages = @($Links | Where-Object { $_ }).Count - $files.Count; ran = $Ran; note = $Note }
 }
 '@
 . ([scriptblock]::Create($LinksView))
 
-$ScanCode = "param(`$Engine, `$Address)`n`$ErrorActionPreference = 'Stop'`n. `$Engine`n$LinksView`nGet-LinksView @(Get-PageLinks `$Address `$null) `$Address"
+$ScanCode = "param(`$Engine, `$Finder, `$Address, `$Js)`n`$ErrorActionPreference = 'Stop'`n. `$Engine`n. `$Finder`n$LinksView`n`$r = Get-ScanLinks `$Address `$Js`nGet-LinksView `$r.links `$Address `$r.ran `$r.note"
+function Get-JsChoice($Value) { if ($Value -in 'always', 'never') { [string]$Value } else { 'auto' } }
+
+# ---------------------------------------------------------------- finding files on the pages below an address
+
+function Test-Finding { [bool]($script:Find -and -not $script:Find.Wait.IsCompleted) }
+function Start-Find($Body) {
+    Assert-NotInstalling
+    if (Test-Finding) { Stop-Input 'A search is running already.' }
+    $a = Get-WebAddress ([string]$Body.address)
+    $want = @($Body.patterns | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ -and $_.Length -le 200 } | Select-Object -First 200)
+    if (-not $want.Count) { Stop-Input 'Choose what to look for: a kind of file, or a name like *.ova.' }
+    if ($script:Find) { $script:Find.Shell.Dispose(); $script:Find.Space.Dispose() }
+    $rs = [RunspaceFactory]::CreateRunspace(); $rs.Open()
+    $ps = [PowerShell]::Create(); $ps.Runspace = $rs
+    $s = New-FindState
+    [void]$ps.AddScript('param($Engine, $Finder, $Start, $Want, $Levels, $Pages, $Js, $Shared) $ErrorActionPreference = "Stop"; . $Engine; . $Finder; Invoke-Find $Start $Want $Levels $Pages $Js $Shared')
+    $levels = [Math]::Max(0, [Math]::Min(1000, [int]$Body.levels)); $pages = [Math]::Max(1, [Math]::Min(20000, [int]$Body.pages))
+    foreach ($x in $Engine, $Finder, $a, $want, $levels, $pages, (Get-JsChoice $Body.js), $s) { [void]$ps.AddArgument($x) }
+    $script:Find = @{ Id = [Guid]::NewGuid().ToString('N'); Shared = $s; Shell = $ps; Space = $rs; Address = $a; Kept = $false; Levels = $levels; Max = $pages; Wait = $ps.BeginInvoke() }
+}
+function Stop-Find {
+    if (-not (Test-Finding)) { return }
+    $script:Find.Shared.Stop = $true
+    try { $script:Find.Shared.Proc.Kill() } catch { }    # the page being read
+}
+# From: how many files the page has already
+function Get-FindView([int]$From) {
+    if (-not $script:Find) { return [ordered]@{ id = ''; busy = $false; items = @() } }
+    $f = $script:Find; $s = $f.Shared; $busy = Test-Finding; $why = ''
+    if (-not $busy -and $f.Shell.InvocationStateInfo.State -eq 'Failed' -and -not $s.Stop) { $e = $f.Shell.InvocationStateInfo.Reason; while ($e.InnerException) { $e = $e.InnerException }; $why = $e.Message }
+    if ($s.Pages -and -not $f.Kept) { $f.Kept = $true; Add-History $f.Address }
+    $all = @($s.Items.ToArray())
+    [ordered]@{ id = $f.Id; busy = $busy; address = $f.Address; levels = $f.Levels; max = $f.Max; pages = $s.Pages; left = $s.Left; failed = $s.Failed; ran = $s.Ran; deeper = $s.Deeper
+        limit = $s.Limit; stopped = $s.Stop; now = $s.Now; note = $s.Note; error = $why; count = $all.Count; items = @($all | Select-Object -Skip ([Math]::Max(0, $From))) }
+}
 
 $BrowseCode = @'
 param($Start)
@@ -340,7 +378,10 @@ function Invoke-Request($Ctx) {
             'GET /api/app' { Send-Json $res 200 ([ordered]@{ pc = $env:COMPUTERNAME; user = $Me.Name; admin = $IsAdmin; folder = $Destination; version = (Get-AppVersion $AppRoot); checkout = (Test-Checkout $AppRoot); repo = $UpdateRepo }) }
             'GET /api/ping' { Send-Json $res 200 @{ pid = $PID } }
             'POST /api/page' { Set-Page ([string]$body.id) ([string]$body.was) ([bool]$body.open); Send-Json $res 200 @{ ok = $true } }
-            'POST /api/scan' { $a = Get-WebAddress ([string]$body.address); Start-Waiting $Ctx 'scan' $ScanCode @($Engine, $a); $later = $true }
+            'POST /api/scan' { $a = Get-WebAddress ([string]$body.address); Start-Waiting $Ctx 'scan' $ScanCode @($Engine, $Finder, $a, (Get-JsChoice $body.js)); $later = $true }
+            'POST /api/find' { Start-Find $body; Send-Json $res 200 (Get-FindView 0) }
+            'GET /api/find' { Send-Json $res 200 (Get-FindView ([int]$req.QueryString['from'])) }
+            'POST /api/find/stop' { Stop-Find; Send-Json $res 200 @{ ok = $true } }
             'GET /api/history' { Send-Json $res 200 @{ pages = @(Get-History) } }
             'POST /api/history/remove' { Remove-History ([string]$body.address); Send-Json $res 200 @{ pages = @(Get-History) } }
             'POST /api/history/clear' { Remove-Item -LiteralPath $HistoryFile -Force -ErrorAction SilentlyContinue; Send-Json $res 200 @{ pages = @(Get-History) } }
@@ -370,6 +411,7 @@ function Invoke-Request($Ctx) {
                 Assert-NotInstalling
                 if (@($script:Queue | Where-Object { Test-Active $_ }).Count) { Stop-Input 'Downloads are still running. Stop them or let them finish, then update.' }
                 if ($script:Hash -or (Test-FolderBusy)) { Stop-Input 'Files are still being checked. Wait for it, or stop it, then update.' }
+                if (Test-Finding) { Stop-Input 'Slurp is still looking for files. Wait for it, or stop it, then update.' }
                 Start-Waiting $Ctx 'install' $InstallCode @($Updater, $UpdateApi, $AppRoot, [string]$body.sha); $later = $true
             }
             'POST /api/restart' { Assert-NotInstalling; $script:Restart = $true; $script:Running = $false; Send-Json $res 200 @{ pid = $PID } }
@@ -411,7 +453,7 @@ try {
             Step-Queue; Step-Waiting
             if (Test-Waiting 'install') { continue }
             $active = @($script:Queue | Where-Object { Test-Active $_ }).Count
-            if ($IdleMinutes -gt 0 -and -not $active -and -not $script:Hash -and -not (Test-FolderBusy) -and ((Get-Date) - $script:LastSeen).TotalMinutes -ge $IdleMinutes) { $script:Running = $false; break }
+            if ($IdleMinutes -gt 0 -and -not $active -and -not $script:Hash -and -not (Test-FolderBusy) -and -not (Test-Finding) -and ((Get-Date) - $script:LastSeen).TotalMinutes -ge $IdleMinutes) { $script:Running = $false; break }
             if ($script:LeftAt -and ((Get-Date) - $script:LeftAt).TotalSeconds -ge $CloseSeconds) { $script:Running = $false; break }
         }
         if (-not $script:Running) { break }
@@ -424,6 +466,7 @@ try {
 finally {
     Stop-Downloads    # part files stay, so the same link resumes next time
     $listener.Close()
+    if (Test-Finding) { Stop-Find; [void]$script:Find.Wait.AsyncWaitHandle.WaitOne(5000) }    # clears its temporary files
     if ($script:Restart) {
         $argList = @('-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSScriptRoot\Server.ps1`"", '-Port', $Port, '-Token', $Token, '-IdleMinutes', $IdleMinutes, '-CloseSeconds', $CloseSeconds, '-UpdateApi', $UpdateApi)
         if ($script:Pages.Count) { $argList += @('-OpenPages', (@($script:Pages.Keys) -join '+')) }
