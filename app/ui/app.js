@@ -63,7 +63,8 @@ function countLinks() {
   const list = chosen(), side = goWith(list), n = list.length + ($('with').checked ? side.length : 0);
   show('withBox', side.length > 0);
   $('withText').textContent = `Also get the ${side.length === 1 ? 'file' : `${side.length} files`} to check ${list.length === 1 ? 'it' : 'them'} with (checksums, signatures)`;
-  $('linkCount').textContent = `${state.links.length} found, ${shownLinks().length} shown, ${list.length} checked`;
+  const hidden = state.links.filter((l) => l.on).length - list.length;    // checked, but a filter hides them: not downloaded
+  $('linkCount').textContent = `${state.links.length} found, ${shownLinks().length} shown, ${list.length} checked${hidden ? ` (${hidden} more hidden by the filter)` : ''}`;
   $('download').textContent = n ? `Download ${plural(n, 'file')}` : 'Download';
   $('download').disabled = !n;
 }
@@ -110,7 +111,7 @@ $('paste').addEventListener('click', guard(async () => setLinks(await api('POST'
 $('include').addEventListener('input', drawLinks);
 $('exclude').addEventListener('input', drawLinks);
 $('checkAll').addEventListener('click', () => { shownLinks().forEach((l) => { l.on = true; }); drawLinks(); });
-$('checkNone').addEventListener('click', () => { state.links.forEach((l) => { l.on = false; }); drawLinks(); });
+$('checkNone').addEventListener('click', () => { shownLinks().forEach((l) => { l.on = false; }); drawLinks(); });
 $('with').checked = prefs.get('with', true);
 $('with').addEventListener('change', () => { prefs.set('with', $('with').checked); countLinks(); });
 $('folder').addEventListener('change', () => prefs.set('folder', $('folder').value.trim()));

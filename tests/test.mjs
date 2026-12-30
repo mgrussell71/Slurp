@@ -132,6 +132,9 @@ try {
   const past = () => jsObj(`[...$('history').options].map(o=>o.value)`);
   const tokenScan = await js(`api('POST','/api/scan',{address:'${base}/files/?token=x'}).then(v=>v.links.length)`); await click('scan'); await until(`!$('scan').disabled`);
   check('the address box remembers a page once, and none with a token', tokenScan === 14 && (await past()).join() === base + '/files/' && !fs.readFileSync(path.join(root, 'history.json'), 'utf8').includes('token'), (await past()).join());
+  await click('checkAll'); await type('include', '*.pdf'); await click('checkNone');
+  check('Uncheck all shown unchecks only those', await js(`$('linkCount').textContent`) === '14 found, 4 shown, 0 checked (10 more hidden by the filter)' && await js(`$('download').disabled`), await js(`$('linkCount').textContent`));
+  await type('include', ''); check('the others are still checked', (await js(`$('linkCount').textContent`)).endsWith('10 checked')); await click('checkNone');
   await type('include', '*.pdf'); await type('exclude', 'missing*'); await click('checkAll');
   check('include and exclude', await js(`$('download').textContent`) === 'Download 3 files', await js(`$('download').textContent`));
   await type('include', ''); await type('exclude', '');
