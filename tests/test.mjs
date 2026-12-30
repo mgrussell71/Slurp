@@ -129,7 +129,7 @@ try {
   await js(`setLinks({ address: '', links: [], pages: 3 })`);
   check('a page with no files says so', await js(`$('noLinks').textContent.startsWith('No files on this page') && !$('noLinks').classList.contains('hidden')`));
   await type('address', base + '/files/'); await click('scan'); await until(`state.links.length===14`);
-  const past = () => jsObj(`[...$('history').options].map(o=>o.value)`);
+  const past = () => jsObj(`state.past`);
   const tokenScan = await js(`api('POST','/api/scan',{address:'${base}/files/?token=x'}).then(v=>v.links.length)`); await click('scan'); await until(`!$('scan').disabled`);
   check('the address box remembers a page once, and none with a token', tokenScan === 14 && (await past()).join() === base + '/files/' && !fs.readFileSync(path.join(root, 'history.json'), 'utf8').includes('token'), (await past()).join());
   await click('checkAll'); await type('include', '*.pdf'); await click('checkNone');
@@ -263,8 +263,18 @@ try {
   check('it says which release it is', (await js(`$('appVersion').textContent`)).startsWith('Release 2, 2026-01-0'), await js(`$('appVersion').textContent`));
   check('old app files are gone, other files stay', !fs.existsSync(path.join(root, 'app/ui/old.js')) && read('mine.txt') === 'mine' && read('README.md').endsWith('second'));
   check('a new top file arrives', fs.existsSync(path.join(root, 'Slurp.lnk')));
-  check('so does the history', await until(`$('history').options.length>0`));
-  await click('historyClear'); check('the history is cleared', await until(`!$('history').options.length && $('historyClear').disabled`) && !fs.existsSync(path.join(root, 'history.json')));
+  check('so does the history', await until(`state.past.length>0`));
+  for (const p of ['/files/?a', '/files/?b']) await js(`api('POST','/api/scan',{address:'${base}${p}'})`);
+  await js(`api('GET','/api/history').then(setHistory)`); const had = await past();
+  await js(`location.hash='grab'`); await sleep(200); await js(`$('address').focus()`); await click('address');
+  check('a click in the address box lists the history', await js(`$('history').children.length`) === had.length && had[0].endsWith('?b'), had.join()); await shot('history.png');
+  check('nothing cuts the list off', await js(`(()=>{const b=$('history').lastElementChild.getBoundingClientRect();return $('history').contains(document.elementFromPoint(b.left+30,b.top+8))})()`));
+  await js(`$('history').querySelectorAll('.drop')[1].click()`);
+  check('the x deletes that one and the list stays open', await until(`state.past.length===${had.length - 1}`) && (await past()).join() === had.filter((_, i) => i !== 1).join() && await until(`!$('history').classList.contains('hidden') && $('history').children.length===${had.length - 1}`)
+    && JSON.parse(fs.readFileSync(path.join(root, 'history.json'), 'utf8')).join() === (await past()).join(), (await past()).join());
+  await type('address', '?b'); check('typing narrows the history', await js(`$('history').children.length===1`));
+  await js(`$('history').querySelector('.pick').click()`); check('picking one fills it in', await js(`$('address').value===${JSON.stringify(had[0])} && $('history').classList.contains('hidden')`));
+  await click('historyClear'); check('the history is cleared', await until(`!state.past.length && $('historyClear').disabled`) && !fs.existsSync(path.join(root, 'history.json')));
   check('PGP keys stay after an update', await until(`$('keyList').textContent.includes('Example Vendor')`));
   await js(`window.confirm=()=>true`); await js(`$('keyList').querySelector('button').click()`);
   check('a key is removed', await until(`!$('keyList').children.length`) && !fs.readdirSync(path.join(root, 'keys')).length);

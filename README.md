@@ -19,7 +19,7 @@ when you close it. It updates itself from this page after that (see Updates). It
 ## Use
 
 1. Type the page's address and choose **Scan page**. The box offers the last 30 pages you scanned (kept in `history.json`, in this copy
-   only; clear it in **Settings > Downloads**). Addresses with a sign-in or token in them are not kept.
+   only; delete one with the × beside it, or all in **Settings > Downloads**). Addresses with a sign-in or token in them are not kept.
 2. Pick types (pdf, iso) or type a filter like `*.pdf;*.iso`, then check the files you want.
    Only files are listed. Links to folders and other pages are left out: to get what is in one, scan its address.
 3. Choose **Download**.

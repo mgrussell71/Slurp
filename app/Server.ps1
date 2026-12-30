@@ -124,6 +124,11 @@ function Get-History {
     try { $list = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($HistoryFile)) } catch { return }
     $list | Where-Object { $_ -is [string] -and $_ -match '^https?://' } | Select-Object -First 30
 }
+function Remove-History([string]$Address) {
+    $list = @(Get-History | Where-Object { $_ -cne $Address })
+    if ($list.Count) { [IO.File]::WriteAllText($HistoryFile, (ConvertTo-Json -InputObject $list)) }
+    else { Remove-Item -LiteralPath $HistoryFile -Force -ErrorAction SilentlyContinue }
+}
 function Add-History([string]$Address) {
     # Not one with a sign-in in it
     if ($Address -match '^https?://[^/?#]*@' -or $Address -match '[?&][^=&]*(token|key|sig|signature|password|pwd|secret|auth)[^=&]*=') { return }
@@ -337,6 +342,7 @@ function Invoke-Request($Ctx) {
             'POST /api/page' { Set-Page ([string]$body.id) ([string]$body.was) ([bool]$body.open); Send-Json $res 200 @{ ok = $true } }
             'POST /api/scan' { $a = Get-WebAddress ([string]$body.address); Start-Waiting $Ctx 'scan' $ScanCode @($Engine, $a); $later = $true }
             'GET /api/history' { Send-Json $res 200 @{ pages = @(Get-History) } }
+            'POST /api/history/remove' { Remove-History ([string]$body.address); Send-Json $res 200 @{ pages = @(Get-History) } }
             'POST /api/history/clear' { Remove-Item -LiteralPath $HistoryFile -Force -ErrorAction SilentlyContinue; Send-Json $res 200 @{ pages = @(Get-History) } }
             'POST /api/paste' { Send-Json $res 200 (Get-ClipboardView) }
             'POST /api/browse' {

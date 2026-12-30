@@ -5,7 +5,7 @@ const token = new URLSearchParams(location.hash.slice(1)).get('token') || sessio
 if (/(^#|&)token=/.test(location.hash)) { sessionStorage.setItem('slurpToken', token); history.replaceState(null, '', location.pathname); }
 
 const $ = (id) => document.getElementById(id);
-const state = { links: [], types: new Set(), queue: { items: [], busy: false }, rows: new Map(), quit: false };
+const state = { links: [], types: new Set(), queue: { items: [], busy: false }, rows: new Map(), past: [], quit: false };
 
 async function api(method, path, body) {
   const opts = { method, headers: { 'X-Token': token } };
@@ -93,13 +93,44 @@ function setLinks(view) {
 
 // The pages scanned before, offered in the address box
 function setHistory({ pages }) {
-  $('history').replaceChildren(...pages.map((p) => el('option', { value: p })));
+  state.past = pages;
   $('historyClear').disabled = !pages.length;
   $('historyNote').textContent = pages.length ? `The address box offers the last ${plural(pages.length, 'page')} you scanned. Kept in this copy of Slurp only.` : 'Nothing kept.';
 }
+const closeHistory = () => show('history', false);
+// All of them, or the ones with what is typed in them
+function openHistory(typed) {
+  const list = state.past.filter((p) => !typed || p.toLowerCase().includes(typed.toLowerCase()));
+  $('history').replaceChildren(...list.map((p) => el('li', {},
+    el('button', { type: 'button', class: 'pick', title: p, onclick: () => { $('address').value = p; $('address').focus(); closeHistory(); } }, p),
+    el('button', { type: 'button', class: 'quiet drop', title: 'Delete from the history', 'aria-label': `Delete ${p} from the history`, onclick: guard(() => dropHistory(p, typed)) }, '\u00d7'))));
+  show('history', list.length > 0);
+}
+async function dropHistory(page, typed) {
+  const at = [...$('history').querySelectorAll('.pick')].findIndex((b) => b.textContent === page);
+  setHistory(await api('POST', '/api/history/remove', { address: page }));
+  $('address').focus();    // or the list would close with the button that had the focus
+  openHistory(typed);
+  const left = $('history').querySelectorAll('.drop');
+  if (left.length) left[Math.min(at, left.length - 1)].focus();
+}
+$('address').addEventListener('click', () => openHistory(''));
+$('address').addEventListener('input', () => openHistory($('address').value.trim()));
+$('addressBox').addEventListener('focusout', (e) => { if (!$('addressBox').contains(e.relatedTarget)) closeHistory(); });
+$('addressBox').addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') { $('address').focus(); closeHistory(); return; }
+  const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+  if (step) {
+    e.preventDefault();
+    if ($('history').classList.contains('hidden')) openHistory('');
+    const picks = [...$('history').querySelectorAll('.pick')], row = e.target.closest('li');
+    const to = (row ? [...$('history').children].indexOf(row) : -1) + step;
+    (to < 0 ? $('address') : picks[Math.min(to, picks.length - 1)] || $('address')).focus();
+  } else if (e.key === 'Delete' && e.target.closest('li')) { e.target.closest('li').querySelector('.drop').click(); }
+});
 $('historyClear').addEventListener('click', guard(async () => setHistory(await api('POST', '/api/history/clear', {}))));
 $('scanForm').addEventListener('submit', (e) => {
-  e.preventDefault();
+  e.preventDefault(); closeHistory();
   guard(async () => {
     $('scan').disabled = $('paste').disabled = true; $('scan').textContent = 'Scanning';
     try { setLinks(await api('POST', '/api/scan', { address: $('address').value })); setHistory(await api('GET', '/api/history')); }

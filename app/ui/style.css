@@ -126,3 +126,8 @@ table.links { table-layout: fixed; } .links td { vertical-align: middle; } .link
 @media (max-width: 700px) { #app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); } #rail { border-right: 0; border-bottom: 1px solid var(--line); flex-direction: row; flex-wrap: wrap; align-items: center; } #places { display: flex; } #job { margin: 0; } }
 .key { display: flex; align-items: center; gap: 12px; padding: 8px 0; } .key .what { flex: 1; min-width: 0; } .key .print { font: 13px/1.5 Consolas, monospace; overflow-wrap: anywhere; }
 .proof { display: grid; min-width: 130px; } .proof > .small { padding-left: calc(1.35 * var(--small)); white-space: nowrap; }
+/* The pages scanned before, under the address box */
+.past { position: relative; } .past input { width: 100%; }
+#history { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 5; margin: 0; padding: 4px; list-style: none; max-height: 300px; overflow-y: auto; background: var(--panel); border: 1px solid var(--edge); border-radius: 6px; box-shadow: 0 6px 18px rgb(0 0 0 / .35); }
+#history li { display: flex; align-items: center; border-radius: 4px; } #history li:hover, #history li:focus-within { background: var(--hover); }
+#history .pick { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: left; background: none; border-color: transparent; } #history .drop { font-size: var(--box); padding: 2px 11px; }
